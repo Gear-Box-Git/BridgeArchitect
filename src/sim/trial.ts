@@ -405,7 +405,9 @@ export class Trial {
   drain(): TrialEvent[] { const e = this.events; this.events = []; return e; }
 }
 
-export interface Verdict { passed: boolean; peak: number; peakSlot: SlotId | null; first: SlotId | null; broken: SlotId[]; usedPole: boolean }
+export interface Verdict { passed: boolean; peak: number; peakSlot: SlotId | null; first: SlotId | null; broken: SlotId[]; usedPole: boolean;
+  /** closest any piece came to snapping, 1 = snapped */
+  worst?: number }
 export type Pilot = (t: Trial) => { poles: PoleInput[]; shout?: boolean };
 
 /** Run a whole trial without drawing it. */
@@ -418,5 +420,5 @@ export function runTrial(level: Level, design: Design, kind: TrialKind, opts: Tr
     if (t.failed) break;
     if (t.phase === 'after') break;
   }
-  return { passed: !t.failed, peak: t.peak, peakSlot: t.peakSlot, first: t.firstBreak, broken: t.broken, usedPole: t.usedPole };
+  return { passed: !t.failed, peak: t.peak, peakSlot: t.peakSlot, first: t.firstBreak, broken: t.broken, usedPole: t.usedPole, worst: t.worst };
 }

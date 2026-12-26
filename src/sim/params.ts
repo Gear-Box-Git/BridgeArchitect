@@ -44,7 +44,7 @@ export const SUPPORT = {
 
 /** What a spring foot can take before it jumps off its seat, kN: pushed sideways, and on top of its resting load.
  * `bare` is a deck foot in a gorge with no arch below to share the shove. */
-export const SEAT = { deck: { side: 7, lift: 40 }, arch: { side: 14, lift: 70 }, bare: { side: 5, lift: 40 } };
+export const SEAT = { deck: { side: 6, lift: 40 }, arch: { side: 12, lift: 70 }, bare: { side: 5, lift: 40 } };
 
 /** Clay per piece in tonnes. */
 export const MASS: Record<PieceKind | 'pier', number> = {
