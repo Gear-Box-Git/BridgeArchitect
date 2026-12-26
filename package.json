@@ -14,12 +14,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "app": "npm run build && electron ."
-  },
-  "dependencies": {
-    "@fontsource-variable/figtree": "^6.0.0",
-    "@fontsource/caprasimo": "^6.0.0",
-    "three": "^0.188.0"
+    "app": "npm run build && electron .",
+    "dist:win": "npm run build && electron-builder --win --x64 --publish never"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
@@ -29,6 +25,38 @@
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "@fontsource-variable/figtree": "^6.0.0",
+    "@fontsource/caprasimo": "^6.0.0",
+    "three": "^0.188.0"
+  },
+  "build": {
+    "appId": "com.gearboxgit.bridgearchitect",
+    "productName": "Bridge Architect",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "!node_modules/**/*"
+    ],
+    "asar": true,
+    "compression": "normal",
+    "electronLanguages": [
+      "en-US"
+    ],
+    "win": {
+      "target": [
+        "portable",
+        "zip"
+      ],
+      "icon": "electron/icon.ico",
+      "signAndEditExecutable": true
+    },
+    "portable": {
+      "artifactName": "BridgeArchitect-${version}-windows.exe"
+    },
+    "artifactName": "BridgeArchitect-${version}-windows.${ext}"
   }
 }

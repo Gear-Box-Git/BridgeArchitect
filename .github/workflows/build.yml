@@ -1,0 +1,50 @@
+name: Check and build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run dist:win
+      # start the real packaged programs on Windows and make sure the game comes up
+      - name: Smoke test the unpacked program
+        shell: pwsh
+        run: |
+          $p = Start-Process "release/win-unpacked/Bridge Architect.exe" -ArgumentList '--smoke','--enable-unsafe-swiftshader',"--shot=$pwd\release\smoke-unpacked.png" -PassThru -RedirectStandardOutput out.txt
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'did not finish' }
+          Get-Content out.txt; if ($p.ExitCode -ne 0) { throw "exit $($p.ExitCode)" }
+      - name: Smoke test the single-file program
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem release/*-windows.exe)[0].FullName
+          $p = Start-Process $exe -ArgumentList '--smoke','--enable-unsafe-swiftshader',"--shot=$pwd\release\smoke-portable.png" -PassThru
+          if (-not $p.WaitForExit(150000)) { $p.Kill(); throw 'did not finish' }
+          if ($p.ExitCode -ne 0) { throw "exit $($p.ExitCode)" }
+          if (-not (Test-Path release/smoke-portable.png)) { throw 'no picture, so the window never opened' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smoke-pictures
+          path: release/smoke-*.png
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release create "$GITHUB_REF_NAME" release/*-windows.exe release/*-windows.zip release/smoke-*.png --title "Bridge Architect $GITHUB_REF_NAME" --notes "Download the .exe and double-click it, or unzip the .zip and run Bridge Architect.exe. The program is not signed, so Windows may ask you to confirm."
