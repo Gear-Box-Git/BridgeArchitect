@@ -6,10 +6,12 @@ Build one porcelain bridge, then stand underneath while the town tests it. When 
 
 ## Play it on Windows
 
-1. Open [Releases](https://github.com/Gear-Box-Git/BridgeArchitect/releases/latest).
+1. Open [Releases](https://github.com/Gear-Box-Git/BridgeArchitect/releases).
 2. Download `BridgeArchitect-…-windows.exe` and double-click it. Nothing is installed. Or download the `.zip`, unpack it and run `Bridge Architect.exe`.
 
 The program is not code signed, so Windows SmartScreen may say it is unrecognised. Choose **More info**, then **Run anyway**.
+
+If no release is listed yet, build both files yourself with `npm install` and `npm run dist:win`, see [From source](#from-source).
 
 ## Controls
 
