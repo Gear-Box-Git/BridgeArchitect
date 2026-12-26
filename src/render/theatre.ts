@@ -76,7 +76,7 @@ export class Theatre {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.quality === 'high' ? 2 : 1));
     this.renderer.setSize(w, h); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.cut = true;
   }
-  setQuality(q: Quality): void { if (q === this.quality) return; this.quality = q; this.cast = createCast(q); const l = this.level; this.resize(); if (l) { this.level = undefined as unknown as Level; this.setLevel(l); } }
+  setQuality(q: Quality): void { if (q === this.quality) return; this.quality = q; const old = this.cast; this.cast = createCast(q); const l = this.level; this.resize(); if (l) { this.level = undefined as unknown as Level; this.setLevel(l); } old.dispose(); }
 
   setLevel(l: Level): void {
     if (this.level?.id === l.id && this.level.bays === l.bays) { this.level = l; return; }
@@ -102,6 +102,8 @@ export class Theatre {
   begin(t: Trial): void {
     this.endTrial(); this.debris.clear();
     this.trial = t; this.design = t.design; this.view.setDesign(t.design);
+    // when the stage is rebuilt in the middle of a test, what has fallen stays fallen
+    for (const p of t.model.pieces) if (p.gone) { const v = this.view.release(p.slot); if (v) this.view.root.remove(v.group); }
     this.frameFall = this.view.frame.children.length ? 0 : -1;
     if (t.kind === 'weight' || t.kind === 'festival') { this.cart = this.cast.cart(); this.cart.root.visible = false; this.scene.add(this.cart.root); this.lastCartX = -span(this.level) / 2 - 4; }
     this.band = t.band.map((_, i) => { const w = this.cast.bandMember(i); w.root.visible = false; this.scene.add(w.root); return w; });
@@ -144,8 +146,9 @@ export class Theatre {
   /** Nobody gets hurt: walkers leap for the nearer cliff and only the cheese goes in the river. */
   scatter(): void {
     const h = span(this.level) / 2, leap = (o: THREE.Object3D, i: number) => {
-      this.scene.attach(o); const x = o.position.x, s = Math.abs(x) >= h ? Math.sign(x) : (x < 0 ? -1 : 1);
+      const x = o.getWorldPosition(V()).x, s = x < 0 ? -1 : 1;
       if (Math.abs(x) > h + 0.3) return;
+      this.scene.attach(o);
       this.hops.push({ o, from: o.position.clone(), to: V(s * (h + 1.2 + (i % 6) * 0.9), 0.1, -1.6 + (i % 3) * 1.3), t: -i * 0.04 });
     };
     this.band.forEach((b, i) => { if (b.root.visible) leap(b.root, i); });
@@ -169,14 +172,18 @@ export class Theatre {
   pickPiece(px: number, py: number): SlotId | null {
     this.ray.setFromCamera(new THREE.Vector2(px / innerWidth * 2 - 1, 1 - py / innerHeight * 2), this.camera);
     const hit = this.ray.intersectObjects([...this.view.drawn.values()].map((v) => v.mesh), false)[0];
-    return hit ? (hit.object.userData.slot as SlotId) : null;
+    if (hit) return hit.object.userData.slot as SlotId;
+    // cables and braces are thin, so a near miss counts
+    return this.nearest(px, py, [...this.view.drawn.keys()].filter((s) => /^(cable|brace)/.test(s)), 16);
   }
-  pickGhost(px: number, py: number, slots: SlotId[], reach = 64): SlotId | null {
+  pickGhost(px: number, py: number, slots: SlotId[]): SlotId | null { return this.nearest(px, py, slots, Math.max(64, innerHeight * 0.089)); }
+  private nearest(px: number, py: number, slots: SlotId[], reach: number): SlotId | null {
     let best: SlotId | null = null, bd = reach;
     for (const s of slots) {
-      const p = this.project(this.view.anchor(s, this.design, this.tmp));
-      const d = Math.hypot(p.x - px, p.y - py);
-      if (d < bd) { bd = d; best = s; }
+      for (const at of this.view.handles(s, this.design)) {
+        const p = this.project(at), d = Math.hypot(p.x - px, p.y - py);
+        if (d < bd) { bd = d; best = s; }
+      }
     }
     return best;
   }

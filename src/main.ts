@@ -3,7 +3,7 @@ import { createAudio } from './audio/audio.ts';
 import * as C from './game/campaign.ts';
 import { fresh, load, store } from './game/save.ts';
 import { Theatre } from './render/theatre.ts';
-import { allSlots, clay, countKind, has, restingUse, slotProblem, swayOf, type Sway } from './sim/bridge.ts';
+import { allSlots, canThicken, clay, countKind, has, restingUse, slotProblem, swayOf, type Sway } from './sim/bridge.ts';
 import { dailyLevel, LEVELS, levelById } from './sim/levels.ts';
 import * as P from './sim/params.ts';
 import { build, dailySolutions, solutionsFor } from './sim/solutions.ts';
@@ -14,6 +14,11 @@ import { TEST_NAME } from './ui/words.ts';
 
 const save = load();
 const audio = createAudio();
+// captions: the sounds that tell the player something, in words
+const CAPTION: Partial<Record<Parameters<typeof audio.play>[0], string>> = { snap: '(Porcelain snaps)', crack: '(Another piece cracks)', collapse: '(The bridge comes down)', log: '(A log thuds into the bridge)', pass: '(The crowd cheers)', fanfare: '(A fanfare, and cheering)', splash: '(Splash)' };
+let caption: string | null = null, captionUntil = 0;
+const playSound = audio.play.bind(audio);
+audio.play = (name, at) => { playSound(name, at); const c = CAPTION[name]; if (c && (name !== 'splash' || performance.now() > captionUntil)) { caption = c; captionUntil = performance.now() + 1800; } };
 const stage = new Theatre(document.getElementById('stage')!, save.settings.quality);
 stage.shake = save.settings.shake;
 
@@ -39,7 +44,7 @@ let ghostKey = '';
 const pointer = { x: innerWidth / 2, y: innerHeight / 2, down: false, dragging: false, painted: false, moved: 0, inside: true, used: false };
 const keys = new Set<string>();
 
-const TEST_PHRASE: Record<TrialKind, string> = { weight: 'the cheese cart', band: 'the marching band', wind: 'a gale', flood: 'a flood', frost: 'a hard frost', quake: 'the rumble', festival: 'the Lantern Festival' };
+const TEST_PHRASE: Record<TrialKind, string> = { weight: 'the cheese cart', band: 'the marching band', wind: 'a gale', flood: 'a flood', frost: 'a hard frost', quake: 'a small quake', festival: 'the Lantern Festival' };
 const HINT: Record<TrialKind, string> = {
   weight: 'A heavy cart stops halfway across. It bends whatever it stands on.',
   band: 'Their steps land together. Keep the bridge’s sway away from the beat.',
@@ -59,7 +64,7 @@ const WHY: Record<PieceKind, string> = {
 };
 
 const say = (t: string, s = 2.6) => { toast = t; toastUntil = performance.now() + s * 1000; };
-const persist = () => { if (run && mode === 'solo') save.run = run; store(save); };
+const persist = () => { if (run && mode === 'solo') { save.run = run; save.runs[level.id] = run; } store(save); };
 const nameOf = (s: SlotId | null) => C.pieceName(level, s);
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
@@ -102,15 +107,20 @@ function openNight(): void {
 /** The piece a builder most likely wants next. */
 function suggest(): PieceKind | null {
   if (!run) return null; const d = run.design;
-  if (level.hasFrame && countKind(d, 'arch') < level.bays && !run.passed.length) return 'arch';
+  const arch = countKind(d, 'arch');
+  if (level.hasFrame && arch < level.bays && (arch > 0 || !run.passed.length)) return 'arch';
+  if (level.hasFrame && arch && countKind(d, 'post') < level.bays - 1) return 'post';
   if (countKind(d, 'slab') < level.bays) return 'slab';
-  if (level.hasFrame && countKind(d, 'post') < level.bays - 1) return 'post';
+  // the first bridge is finished here: more pieces would only confuse
+  if (run.day === 1 && level.id === 'potters') return null;
   return level.hasFrame ? 'brace' : 'cable';
 }
+/** The wooden frame stays up while the arch is open, and all through the first day. */
+const frameUp = () => !!run && level.hasFrame && (run.day === 1 || countKind(run.design, 'arch') < level.bays);
 function refresh(pop: boolean): void {
   if (!run) return; const d = run.design;
   stage.setDesign(d, pop);
-  stage.view.showFrame(level.hasFrame && countKind(d, 'arch') < level.bays, d);
+  stage.view.showFrame(frameUp(), d);
   // with the arch open the wooden frame carries it, so there is no strain to show yet
   const standing = C.notReady(level, d) === null && !C.warning(level, d);
   resting = standing ? restingUse(level, d) : null;
@@ -134,13 +144,22 @@ function putAt(slot: SlotId): boolean {
   const why = C.placeProblem(level, run.design, slot);
   if (why) { audio.play('deny'); say(why); return false; }
   edit(C.place(run.design, slot)); audio.play('place', pan(slot));
-  if (selected && C.left(level, run.design, selected) <= 0) selected = suggest();
+  // while the button is down the piece stays the same, so a long sweep cannot spill into the next kind
+  if (!pointer.down) moveOn();
   return true;
 }
+function moveOn(): void { if (tool === 'place' && selected && !freeSlots(selected).some((s) => C.placeProblem(level, run!.design, s) === null)) { selected = suggest(); ghostKey = ''; } }
 function takeAt(slot: SlotId): void {
   if (!run || !mine(slot)) return;
   edit(C.remove(level, run.design, slot)); audio.play('remove', pan(slot));
 }
+function leftBankOpen(): string | null {
+  if (!run) return null; let n = 0;
+  for (let i = 0; i < level.bays; i++) if (C.bankOf(level, `slab:${i}`) === 0 && !has(run.design, `slab:${i}`)) n++;
+  return n ? `${n === 1 ? 'One gap' : `${n} gaps`} in the left deck` : null;
+}
+/** Each player can undo only their own work. */
+function takeBank(b: 0 | 1): void { bank = b; undo = []; redo = []; hover = null; tool = 'place'; selected = 'slab'; ghostKey = ''; moveOn(); go('build'); }
 function pan(slot: SlotId): number { const i = Number(slot.split(':')[1]); return Number.isFinite(i) ? Math.max(-0.8, Math.min(0.8, (i / level.bays) * 1.6 - 0.8)) : 0; }
 
 // ---------------------------------------------------------------- testing
@@ -197,14 +216,21 @@ function finish(t: Trial): void {
   if (t.kind === 'festival') { finishFestival(t, x.why); return; }
   const kind = t.kind as TestKind, same = r.advice !== null && t.failed, sols = mode === 'daily' ? dailySolutions(level) : solutionsFor(level.id);
   // a second failure in a row earns the full answer
-  const answer = same ? sols.find((s) => s.test === kind)?.why : undefined;
-  C.finishTest(level, r, !t.failed, lost, t.failed ? answer ?? x.fix : lost.length ? 'It stood, but some pieces broke. Put them back before tomorrow.' : null);
+  const answer = same ? sols.find((s) => s.test === kind)?.why : undefined, open = level.hasFrame && countKind(r.design, 'arch') < level.bays;
+  C.finishTest(level, r, !t.failed, lost, t.failed ? (open ? x.fix : answer ?? x.fix) : lost.length ? 'It stood, but some pieces broke. Put them back before tomorrow.' : null);
   result = {
     day, days: level.days, kind, name: TEST_NAME[kind], passed: !t.failed, first: first ? nameOf(first) : null, why: first ? x.why : null, fix: t.failed ? r.advice : null,
     peak: t.peakSlot ? { name: nameOf(t.peakSlot), use: Math.min(1, t.peak) } : null, brokenCount: lost.length, usedPole: t.usedPole,
     next: cap(TEST_PHRASE[C.tomorrow(level, r)]), daysLeft: level.days - r.day,
   };
   persist(); go('result');
+}
+/** Once the bridge has failed the day is lost, even if the player leaves before the last piece has fallen. */
+function settle(): boolean {
+  const t = trial; if (screen !== 'test' || !t || !run || !t.failed || banked) return false;
+  for (let i = 0; i < 6000 && t.phase !== 'done'; i++) t.step([]);
+  for (const e of t.drain()) if (e.type === 'break' || e.type === 'fall') { stage.breakPiece(e.slot, false); remember(e.slot); }
+  paused = false; audio.strain(0, 0); audio.bandTune(null); finish(t); return true;
 }
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 function finishFestival(t: Trial, why: string): void {
@@ -225,8 +251,12 @@ function finishFestival(t: Trial, why: string): void {
     gorge: level.name, stood, stamps, clay: c, light: level.light, seconds: t.clock, first: t.firstBreak ? nameOf(t.firstBreak) : null, why: t.firstBreak ? why : null,
     unpassed: r.queue.map((k) => TEST_NAME[k]), lastGorge: i === LEVELS.length - 1, mode, best, share,
   };
-  if (!stood) { r.lost = lost; }
-  if (mode === 'solo') { save.run = stood ? null : { ...r, day: level.days, design: { ...r.design, pieces: r.design.pieces.filter((p) => !lost.some((q) => q.slot === p.slot)) }, lost, advice: C.explain(level, 'festival', r.design, t.firstBreak).fix }; }
+  if (!stood && mode !== 'customer') {
+    // the festival waits: the same last night again, without the broken pieces
+    r.advice = C.explain(level, 'festival', r.design, t.firstBreak).fix; r.day = level.days; r.lost = lost; r.tried++;
+    r.design = { ...r.design, pieces: r.design.pieces.filter((p) => !lost.some((q) => q.slot === p.slot)) };
+  }
+  if (mode === 'solo') { if (stood) { delete save.runs[level.id]; save.run = null; run = null; } else persist(); }
   store(save); go('festivalResult');
 }
 
@@ -264,14 +294,16 @@ const act: UIActions = {
     const l = levelById(id);
     if (m === 'customer') { startCustomer(l); return; }
     // carry on with the saved bridge when it belongs to this gorge
-    if (m === 'solo' && save.run?.levelId === id && save.run.design.pieces.length) { startRun(l, save.run); say('Your bridge is where you left it'); return; }
+    const old = m === 'solo' ? save.runs[id] : undefined;
+    if (old && (old.design.pieces.length || old.day > 1 || old.passed.length)) { startRun(l, old); say('Your bridge is where you left it'); return; }
     startRun(l, C.newRun(l, m));
   },
   startDaily() { const key = today(), l = dailyLevel(key), r = C.newRun(l, 'daily'); r.daily = key; startRun(l, r); },
   resume() { if (save.run) startRun(levelById(save.run.levelId), save.run); },
   setSettings(s) {
+    const redraw = s.quality !== undefined && s.quality !== save.settings.quality;
     Object.assign(save.settings, s); store(save); audio.setVolumes(save.settings); stage.shake = save.settings.shake;
-    if (s.quality) { stage.setQuality(s.quality); if (attract) startAttract(); else if (run) { stage.setBoats(mode === 'banks' ? 2 : 1); if (trial) stage.begin(trial); else { stage.setDesign(run.design); refresh(false); } } }
+    if (redraw && s.quality) { stage.setQuality(s.quality); if (attract) startAttract(); else if (run) { stage.setBoats(mode === 'banks' ? 2 : 1); if (trial) stage.begin(trial); else { stage.setDesign(run.design); refresh(false); } } }
   },
   select(k) { selected = k; tool = 'place'; ghostKey = ''; },
   tool(t) { tool = t; ghostKey = ''; },
@@ -283,15 +315,20 @@ const act: UIActions = {
   redo() { if (run && redo.length) { undo.push(run.design); run.design = redo.pop()!; refresh(true); persist(); audio.play('place'); } },
   putBack() {
     if (!run) return; let d = run.design, n = 0;
-    for (const p of [...run.lost].sort((a, b) => PIECES.indexOf(slotKind(a.slot)) - PIECES.indexOf(slotKind(b.slot)))) if (C.placeProblem(level, d, p.slot, p.thick ? 1.4 : 0) === null) { d = C.place(d, p.slot, p.thick); n++; }
-    if (n) { edit(d); run.lost = []; audio.play('place'); } else { run.lost = []; say('There is no room for them now'); }
+    for (const p of [...run.lost].sort((a, b) => PIECES.indexOf(slotKind(a.slot)) - PIECES.indexOf(slotKind(b.slot)))) if (C.placeProblem(level, d, p.slot, clay({ ...d, pieces: [p] }) - clay({ ...d, pieces: [{ slot: p.slot }] })) === null) { d = C.place(d, p.slot, p.thick); n++; }
+    if (n) { edit(d); audio.play('place'); } else audio.play('deny');
+    if (run.lost.length) say(n ? 'Some of them do not fit any more' : 'There is no room or clay for them now');
   },
   clearAll() { if (run) { edit({ ...run.design, pieces: mode === 'banks' ? run.design.pieces.filter((p) => !mine(p.slot)) : [] }); audio.play('remove'); selected = suggest(); } },
   startTest() {
     if (!run) return;
-    if (mode === 'banks' && bank === 0) { pass(1, 'Player two, the right bank', 'Build your side and meet in the middle. The middle piece belongs to you both.', 'Start building', () => { bank = 1; ghostKey = ''; go('build'); }); return; }
+    if (mode === 'banks' && bank === 0) {
+      const why = leftBankOpen(); if (why) { audio.play('deny'); say(why); return; }
+      pass(1, 'Player two, the right bank', 'Build your side and meet in the middle. The middle piece belongs to you both.', 'Start building', () => takeBank(1)); return;
+    }
     beginTest(C.tomorrow(level, run));
   },
+  handBack() { if (run && mode === 'banks' && bank === 1) pass(0, 'Player one, the left bank', 'Player two needs a change on your side.', 'Carry on building', () => takeBank(0)); },
   startFestival() { if (run) { run.day = level.days; beginTest('festival'); } },
   shout() { trial?.shout(); },
   toggleFast() { fast = !fast; },
@@ -310,15 +347,19 @@ const act: UIActions = {
     const r = C.newRun(level, mode); if (run?.daily) r.daily = run.daily; startRun(level, r);
   },
   retryNight() {
-    if (!run) return; const r = run, first = trial?.firstBreak ?? null, fix = C.explain(level, 'festival', r.design, first).fix;
-    r.day = level.days; r.design = { ...r.design, pieces: r.design.pieces.filter((p) => !lost.some((q) => q.slot === p.slot)) }; r.lost = lost; r.advice = fix; openNight();
+    openNight();
   },
-  quitToMap() { paused = false; audio.strain(0, 0); audio.bandTune(null); if (mode === 'solo') store(save); go('map'); },
+  quitToMap() {
+    if (settle()) return;
+    paused = false; audio.strain(0, 0); audio.bandTune(null); persist(); go('map');
+  },
   setOrder(o) { if (order) order.order = o; },
   confirmOrder() { confirmOrder(); },
-  resetProgress() { const s = save.settings; Object.assign(save, fresh(), { settings: s }); run = null; store(save); say('Progress cleared'); before = 'title'; },
+  resetProgress() { const s = save.settings; Object.assign(save, fresh(), { settings: s }); run = null; paused = false; trial = null; store(save); say('Progress cleared'); go('title'); },
   quitApp() { window.close(); },
-  copy(t) { void navigator.clipboard?.writeText(t).catch(() => say('Could not copy')); },
+  async copy(t) {
+    try { await navigator.clipboard.writeText(t); return true; } catch { say('Could not copy'); return false; }
+  },
 };
 const ui = createUI(document.getElementById('ui')!, act, (n) => audio.play(n));
 
@@ -334,8 +375,8 @@ function swayVerdict(s: Sway): string { return s.closeness > 0.6 ? 'Too close to
 function buildView(): BuildView {
   const r = run!, d = r.design, k = C.tomorrow(level, r), half = mode === 'banks' && bank === 0;
   let ready = C.notReady(level, d);
-  if (half) ready = null;
-  const tip = hover && pointer.inside ? tipFor(hover) : null, showSway = sway && (k === 'band' || k === 'festival' || selected === 'brace' || selected === 'spring');
+  if (half) ready = leftBankOpen();
+  const tip = hover && pointer.inside ? tipFor(hover) : null, showSway = sway && (k === 'band' || k === 'festival' || run!.passed.includes('band') || selected === 'brace' || selected === 'spring');
   return {
     gorge: level.name, day: r.day, days: level.days, title: r.day === 1 ? 'Build' : 'Rebuild', tomorrow: k, tomorrowName: TEST_PHRASE[k], tomorrowHint: r.day === 1 && k !== 'festival' ? `${HINT[k]} ${level.brief}` : HINT[k],
     passed: r.passed, waiting: r.queue, clay: clay(d), clayMax: level.clay, light: level.light,
@@ -343,8 +384,9 @@ function buildView(): BuildView {
     selected: tool === 'place' ? selected : null, tool, hasFrame: level.hasFrame, shape: d.shape,
     sway: showSway && sway ? { ...sway, verdict: swayVerdict(sway) } : null,
     notReady: ready, advice: r.advice, missing: r.lost.length, canUndo: undo.length > 0, canRedo: redo.length > 0,
-    tutorial: tutorial() ?? (ready === null ? C.warning(level, d) : null), tip, player: mode === 'banks' ? bank : mode === 'customer' ? who : null, goLabel: half ? 'Pass to the right bank' : null,
-    allPassed: r.queue.length === 0 && r.day < level.days && !half,
+    tutorial: tutorial() ?? (ready === null ? C.warning(level, d) : null), tip, player: mode === 'banks' ? bank : mode === 'customer' ? who : null, 
+    goLabel: half ? 'Pass to the right bank' : k === 'festival' ? (r.day < level.days ? 'Bring the festival forward' : 'Open the festival') : frameUp() ? 'Take the frame away' : 'Open the bridge',
+    canHandBack: mode === 'banks' && bank === 1,
   };
 }
 function tipFor(slot: SlotId): BuildView['tip'] {
@@ -369,7 +411,7 @@ function testView(): TestView {
     clay: clay(r.design), clayMax: level.clay, progress: t.progress, holdFor: t.kind === 'festival' ? t.duration - t.clock : null,
     band: t.kind === 'band' ? { band: 0.62, sway: Math.max(0.06, Math.min(1, 0.62 * hz / level.bandHz)), verdict: t.shouted ? 'Step broken' : sway ? swayVerdict(sway) : '' } : null,
     canShout: t.band.length > 0 && !t.shouted && t.phase === 'load', holding, worst: w, fast, paused, poles: mode === 'banks' ? 2 : 1,
-    tutorial: first ? (t.phase === 'settle' ? 'You are in the boat. It follows your mouse' : 'Hold the mouse button to push your pole up under the brightest crackle') : null,
+    tutorial: first ? (t.phase === 'settle' ? 'You are in the boat. It follows your mouse' : 'Hold the mouse button to push your pole up under the brightest crackle. Keep holding and move to follow it') : null,
     failed: x ? { first: nameOf(t.firstBreak), why: x.why } : null,
   };
 }
@@ -381,7 +423,7 @@ function view(): UIState {
     hasSave: !!solo, saveLabel: solo ? `${levelById(solo.levelId)?.name ?? ''}, day ${solo.day}` : null,
     dailyLabel: dailyText(), dailyBest: s.daily[today()] ?? null,
     build: screen === 'build' && run ? buildView() : null, test: screen === 'test' && trial && run ? testView() : null,
-    result, festival, handover, order, customer, toast,
+    result, festival, handover, order, customer, toast: toast ?? (s.settings.captions && performance.now() < captionUntil ? caption : null),
   };
 }
 let dailyCache = ['', ''];
@@ -401,18 +443,27 @@ canvas.addEventListener('pointerdown', (e) => {
   if (e.button === 0 && hover) {
     if (tool === 'place') { pointer.down = true; putAt(hover); }
     else if (tool === 'remove') { pointer.down = true; takeAt(hover); }
-    else { const d = C.toggleThick(level, run.design, hover); if (d) { edit(d); audio.play('place'); } else { audio.play('deny'); say('Not enough clay for that'); } }
+    else { pointer.down = true; thickTo = !isThick(hover); if (!thicken(hover)) { audio.play('deny'); say(canThicken(hover) ? 'Not enough clay for that' : 'This one only comes in one size'); } }
     return;
   }
   pointer.dragging = true;
 });
 canvas.addEventListener('pointermove', (e) => {
   const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y; pointer.x = e.clientX; pointer.y = e.clientY; pointer.inside = true;
-  if (pointer.dragging && (screen === 'build' || screen === 'test')) { const o = stage.orbit; o.yaw = Math.max(-0.7, Math.min(0.7, o.yaw - dx * 0.004)); o.pitch = Math.max(-0.2, Math.min(0.6, o.pitch + dy * 0.003)); return; }
-  if (screen === 'test') pointer.used = true;
-  if (screen === 'build' && run) { track(); if (pointer.down && hover) { if (tool === 'place' && C.placeProblem(level, run.design, hover) === null) putAt(hover); else if (tool === 'remove') takeAt(hover); } }
+  if (pointer.dragging && (screen === 'build' || (screen === 'test' && !(e.buttons & 1)))) { const o = stage.orbit; o.yaw = Math.max(-0.7, Math.min(0.7, o.yaw - dx * 0.004)); o.pitch = Math.max(-0.2, Math.min(0.6, o.pitch + dy * 0.003)); return; }
+  // a second mouse button sends no pointerdown of its own
+  if (screen === 'test') { pointer.used = true; if (!paused) pointer.down = (e.buttons & 1) === 1; }
+  if (screen === 'build' && run) { track(); if (pointer.down && hover) { if (tool === 'place' && C.placeProblem(level, run.design, hover) === null) putAt(hover); else if (tool === 'remove') takeAt(hover); else if (tool === 'thick') thicken(hover); } }
 });
-const lift = () => { pointer.down = false; pointer.dragging = false; };
+let thickTo = true;
+const isThick = (s: SlotId) => !!run?.design.pieces.find((p) => p.slot === s)?.thick;
+/** One sweep makes everything it touches thick, or everything thin. */
+function thicken(s: SlotId): boolean {
+  if (!run || isThick(s) === thickTo) return false;
+  const d = C.toggleThick(level, run.design, s); if (!d) return false;
+  edit(d); audio.play('place', pan(s)); return true;
+}
+const lift = () => { const was = pointer.down; pointer.down = false; pointer.dragging = false; if (was && screen === 'build' && run) moveOn(); };
 canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift);
 canvas.addEventListener('pointerleave', () => { pointer.inside = false; if (screen === 'build' && !pointer.down) hover = null; });
 canvas.addEventListener('wheel', (e) => { if (screen === 'build' || screen === 'test') stage.orbit.zoom = Math.max(0.55, Math.min(1.3, stage.orbit.zoom * Math.exp(e.deltaY * 0.0008))); }, { passive: true });
@@ -439,11 +490,14 @@ addEventListener('keydown', (e) => {
     else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { if (e.shiftKey) act.redo(); else act.undo(); }
     else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') act.redo();
     else if (e.code === 'KeyX') act.tool(tool === 'remove' ? 'place' : 'remove');
+    else if (e.code === 'KeyR') stage.orbit = { yaw: 0, pitch: 0, zoom: 1 };
     else if (e.code === 'KeyT') act.tool(tool === 'thick' ? 'place' : 'thick');
   }
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
+// closing the window on a falling bridge does not save it
+addEventListener('pagehide', () => { settle(); });
 
 // ---------------------------------------------------------------- loop
 let last = performance.now(), debt = 0;
@@ -467,7 +521,8 @@ function tick(dt: number): void {
     if (!attract) {
       let worst = 0, x = 0;
       for (const p of t.model.pieces) if (!p.gone && p.crackle > worst) { worst = p.crackle; const q = p.nodes[0]; x = t.model.frame.pos[q][0]; }
-      smoothWorst += (worst - smoothWorst) * 0.3; audio.strain(t.failed ? 0 : smoothWorst, Math.max(-0.8, Math.min(0.8, x / 15)));
+      smoothWorst += (worst - smoothWorst) * 0.3;
+      if (smoothWorst > 0.75 && !t.failed && performance.now() > captionUntil) { caption = '(The porcelain rings, high and fast)'; captionUntil = performance.now() + 900; } audio.strain(t.failed ? 0 : smoothWorst, Math.max(-0.8, Math.min(0.8, x / 15)));
       const banding = t.band.length > 0 && t.phase === 'load' && !t.failed && t.band.some((b) => Math.abs(b.x) < 25); audio.bandTune(banding ? level.bandHz * (fast ? 1.5 : 1) : null);
       audio.ambience({ river: level.hasRiver ? 0.35 + 0.5 * t.water : 0.05, wind: Math.min(1, 0.08 + t.wind), rain: 0.4 * t.water, frost: t.cold, rumble: t.kind === 'quake' && t.clock > 0.5 && t.clock < 17 ? 0.8 : 0, crowd: t.kind === 'festival' ? 0.6 : 0.15 });
       if (t.phase === 'done') finish(t);

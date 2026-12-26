@@ -44,8 +44,10 @@ export function festivalScreen({ act, sound }: MenuCtx): Part {
   const row = h('ul.stamps', null, ...stamps.map((x) => x.el));
   const clay = fact('Clay used'), best = fact('Lightest so far'), first = fact('First to break'), missed = fact('Tests not passed');
   const shareText = h('pre'), copy = button('btn small', 'Copy', null, () => {
-    act.copy(shareText.textContent ?? '');
-    label(copy).textContent = 'Copied'; clearTimeout(timer); timer = window.setTimeout(() => { label(copy).textContent = 'Copy'; }, 1600);
+    void act.copy(shareText.textContent ?? '').then((ok) => {
+      if (!ok) return;
+      label(copy).textContent = 'Copied'; clearTimeout(timer); timer = window.setTimeout(() => { label(copy).textContent = 'Copy'; }, 1600);
+    });
   });
   let timer = 0, ringing: number[] = [];
   const share = h('div.share', null, shareText, copy);

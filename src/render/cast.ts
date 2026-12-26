@@ -16,5 +16,6 @@ export function createCast(quality: Quality): Cast {
     riverLantern: () => riverLantern(kit),
     deckLamp: () => deckLamp(kit),
     note: (red) => note(kit, red),
+    dispose: () => kit.dispose(),
   };
 }

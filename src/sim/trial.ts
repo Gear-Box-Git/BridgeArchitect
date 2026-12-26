@@ -153,7 +153,10 @@ export class Trial {
         pole.x += Math.max(-s, Math.min(s, d));
       }
       const held = pole.slot ? this.model.bySlot.get(pole.slot)! : null;
-      if (pole.slot && (!want.up || !held || held.gone)) this.release(pole, rig);
+      const away = Math.abs(Math.max(-half, Math.min(half, want.x)) - pole.x);
+      // holding on while the pointer moves off lets go, follows it and pushes again when the boat is there
+      if (pole.slot && (!want.up || !held || held.gone || away > 1.6)) this.release(pole, rig);
+      if (!pole.slot && away > 0.3) { pole.up = false; pole.force = 0; return; }
       if (!pole.slot && want.up && this.phase !== 'done') {
         const target = this.pieceAbove(pole.x);
         if (target) this.press(pole, rig, target);
@@ -361,6 +364,7 @@ export class Trial {
     p.gone = true; p.crackle = 1;
     const live = new Set(p.elements);
     f.elements = f.elements.filter((e) => !live.has(e));
+    for (const e of p.elements) if (e.type === 'spring') e.f.fill(0); // nothing rests on it any more
     for (const q of p.nodes) f.addMass(q, -p.mass / p.nodes.length * 0.98, -p.mass / p.nodes.length * 0.68);
     f.invalidate();
     this.broken.push(p.slot);
@@ -437,7 +441,8 @@ export class Trial {
       if (p.gone) continue;
       p.use = pieceUse(p);
       const settling = this.phase === 'settle' && this.t < 0.8;
-      if (!settling) p.damage = this.hurt(p.damage, p.use);
+      // a piece with the pole under it is steadied: its cracks open more slowly
+      if (!settling) p.damage = this.hurt(p.damage, this.poles.some((q) => q.slot === p.slot && q.force > 0) ? p.use * P.POLE.steady : p.use);
       const show = Math.min(1, Math.max(p.use * 0.86, p.damage * 0.35 + 0.65 * Math.min(1, p.use)));
       p.crackle += (show - p.crackle) * (show > p.crackle ? 0.25 : 0.02);
       if (this.phase === 'load' && p.use > this.peak) { this.peak = p.use; this.peakSlot = p.slot; }

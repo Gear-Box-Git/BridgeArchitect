@@ -61,7 +61,7 @@ export const MAST_H = 9;
 export const HALF_W = 1.35;
 
 /** The pole: preload in kN and stiffness once it is against the bridge. */
-export const POLE = { push: 16, k: 9000, side: 8000, speed: 9 };
+export const POLE = { push: 16, k: 9000, side: 8000, speed: 9, steady: 0.75 };
 
 /** The rumble's fast rattle sweeps between these pitches, Hz. */
 export const RATTLE = { from: 5, to: 9 };

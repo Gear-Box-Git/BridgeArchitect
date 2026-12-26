@@ -10,7 +10,7 @@ const build: BuildView = {
   passed: [], waiting: ['band', 'flood', 'wind', 'frost', 'quake'], clay: 21.4, clayMax: 40, light: 34,
   tray: PIECES.map((kind, i) => ({ kind, left: [6, 5, 8, 2, 4, 0][i], total: 10, why: ['Carries feet and wheels. Needs something under it.', 'Strong when squeezed. The heavier the load, the tighter it sits.', 'Holds the deck up off the arch, or off the river bed.', 'Pulls the deck up from the mast. It cannot push.', 'Stops the bridge swaying. Too thin to carry weight.', 'Lets the ends move in frost and quakes.'][i] })),
   selected: 'arch', tool: 'place', hasFrame: true, shape: 'low', sway: null, notReady: 'Two gaps in the arch are still open.', advice: null, missing: 0,
-  canUndo: true, canRedo: false, tutorial: 'Pick arch block, then click a glowing space on the frame', tip: null, player: null, allPassed: false,
+  canUndo: true, canRedo: false, tutorial: 'Pick arch block, then click a glowing space on the frame', tip: null, player: null, canHandBack: false, goLabel: null,
 };
 const test: TestView = {
   day: 4, days: 12, kind: 'weight', name: 'The cheese cart', status: '2 tonnes, halfway across', clay: 31, clayMax: 40, progress: 0.5, holdFor: null, band: null, canShout: false,
@@ -32,7 +32,7 @@ const lost = { ...test, status: 'You lose today and the cheese', holding: [], fa
 const cases: Record<string, [string, Screen, Partial<UIState>]> = {
   title: ['hero', 'title', {}], titlenew: ['hero', 'title', { hasSave: false, saveLabel: null, dailyBest: null }], map: ['build', 'map', {}], howto: ['build', 'howto', {}], settings: ['build', 'settings', {}],
   build: ['build', 'build', { build }], rebuild: ['rebuild', 'build', { build: rebuild, toast: 'Four pieces broke yesterday' }],
-  ready: ['rebuild', 'build', { build: { ...rebuild, player: 1, advice: null, missing: 0, sway: null, passed: ['weight', 'flood', 'band', 'wind', 'frost', 'quake'], waiting: [], tomorrow: 'festival', tomorrowName: 'the Lantern Festival', allPassed: true, hasFrame: false, tip: { text: 'The cliff is in the way here', x: innerWidth * 0.6, y: innerHeight * 0.5, bad: true } } }],
+  ready: ['rebuild', 'build', { build: { ...rebuild, player: 1, advice: null, missing: 0, sway: null, passed: ['weight', 'flood', 'band', 'wind', 'frost', 'quake'], waiting: [], tomorrow: 'festival', tomorrowName: 'the Lantern Festival', hasFrame: false, tip: { text: 'The cliff is in the way here', x: innerWidth * 0.6, y: innerHeight * 0.5, bad: true } } }],
   test: ['test', 'test', { test }], pause: ['test', 'test', { test: { ...test, paused: true } }], snap: ['snap', 'test', { test: lost }],
   band: ['band', 'test', { test: { ...test, day: 3, kind: 'band', name: 'The marching band', status: 'In step, and getting louder', band: { band: 0.66, sway: 0.7, verdict: 'Too close to the beat' }, canShout: true, holding: [], tutorial: 'They march in step. Shout to break it up' } }],
   final: ['final', 'test', { test: { ...test, day: 12, kind: 'festival', name: 'Lantern Festival', status: 'Everyone crosses at once', clay: 39, holdFor: 18.4, band: { band: 2, sway: 2.9, verdict: 'Well clear of the beat' }, canShout: true, poles: 2, holding: [{ text: 'Player one holds this post', x: innerWidth * 0.38, y: innerHeight * 0.52 }, { text: 'Player two holds this block', x: innerWidth * 0.48, y: innerHeight * 0.5 }], worst: { name: 'Left river post', use: 0.5 } } }],

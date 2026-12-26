@@ -86,17 +86,17 @@ export function buildHud({ act, host, sound, openSide }: Ctx): Part {
   let whyFor: PieceKind | null = null;
   const tray = PIECES.map((kind, i) => {
     const left = h('span.count'), b = h('button.card.piece', { 'aria-describedby': 'ba-why' },
-      h('kbd', { 'aria-hidden': 'true' }, String(i + 1)), svg(PIECE_ICON[kind]), h('span.name', null, PIECE_NAME[kind]), left);
+      h('kbd', { 'aria-hidden': 'true' }, ''), svg(PIECE_ICON[kind]), h('span.name', null, PIECE_NAME[kind]), left);
     b.addEventListener('click', () => { if (isOff(b)) sound('deny'); else act.select(cur?.selected === kind ? null : kind); });
     const on = () => { whyFor = kind; paintWhy(); }, offWhy = () => { if (whyFor === kind) { whyFor = null; paintWhy(); } };
     b.addEventListener('pointerenter', on); b.addEventListener('pointerleave', offWhy);
     b.addEventListener('focus', () => { if (b.matches(':focus-visible')) on(); }); b.addEventListener('blur', offWhy);
-    return { kind, b, left };
+    return { kind, b, left, key: b.querySelector('kbd')! };
   });
   const paintWhy = () => {
     const item = whyFor && cur?.tray.find((t) => t.kind === whyFor);
     maybe(why, item ? item.why : null);
-    if (whyFor) css(why, '--col', String(PIECES.indexOf(whyFor)));
+    if (whyFor && cur) { css(why, '--col', String(cur.tray.findIndex((t) => t.kind === whyFor))); css(why, '--cols', String(cur.tray.length)); }
   };
 
   // tools
@@ -108,19 +108,23 @@ export function buildHud({ act, host, sound, openSide }: Ctx): Part {
   const putBack = button('btn amber small', '', ICON.place, () => act.putBack());
 
   // menu
-  const item = (t: string, run: () => void, sure?: string) => {
+  const item = (t: string, run: () => void, ask?: string | (() => string | null)) => {
     let armed = false;
     const b = button('row', t, null, () => {
+      const sure = typeof ask === 'function' ? ask() : ask;
       if (sure && !armed) { armed = true; label(b).textContent = sure; b.classList.add('sure'); return; }
       toggle(false); run();
     });
     return { b, reset() { armed = false; label(b).textContent = t; b.classList.remove('sure'); } };
   };
+  let mode: UIState['mode'] = 'solo';
+  const back = item('Back to the left bank', () => act.handBack());
   const items = [
+    back,
     item('How to play', () => openSide('howto')), item('Settings', () => openSide('settings')),
     item('Clear every piece', () => act.clearAll(), 'Clear every piece? Press again'),
-    item('Start this gorge again', () => act.retryGorge(), 'Lose this bridge? Press again'),
-    item('Leave for the map', () => act.quitToMap()),
+    item('Start this gorge again', () => act.retryGorge(), () => (mode === 'customer' ? 'Restart the whole match? Press again' : 'Lose this bridge? Press again')),
+    item('Leave for the map', () => act.quitToMap(), () => (mode === 'solo' ? null : 'Only solo bridges are kept. Press again')),
   ];
   const pop = h('div.card.pop', { id: 'ba-pop' }, ...items.map((i) => i.b));
   const menu = button('round', null, ICON.menu, () => toggle(pop.hidden === true), 'Menu');
@@ -132,8 +136,9 @@ export function buildHud({ act, host, sound, openSide }: Ctx): Part {
   };
   toggle(false);
   addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || pop.hidden || root.hidden) return;
+    if (e.key !== 'Escape' || root.hidden) return;
     e.stopImmediatePropagation(); e.preventDefault();
+    if (pop.hidden) { toggle(true); return; }
     const had = pop.contains(document.activeElement); toggle(false); if (had) menu.focus();
   }, true);
   addEventListener('pointerdown', (e) => {
@@ -145,14 +150,13 @@ export function buildHud({ act, host, sound, openSide }: Ctx): Part {
   const go = button('btn red big', '', null, () => act.startTest());
   go.setAttribute('aria-describedby', 'ba-need');
   go.addEventListener('click', () => { if (isOff(go)) sound('deny'); });
-  const festival = button('btn amber', 'Bring the festival forward', null, () => act.startFestival());
 
   const root = h('div.hud.build', null,
-    h('div.tl', null, day.el, notes),
-    h('div.tr', null, h('div.pair', null, menu, clay.el), pop, sway.el, putBack),
+    h('div.tl.row', null, day.el, notes),
+    h('div.tr', null, h('div.pair', null, menu, clay.el), pop),
     h('div.bl', null, shapeRow, h('div.seg', { role: 'group', 'aria-label': 'Tools' }, ...tools.map((x) => x.b)), h('div.seg.icons', null, undo, redo)),
     h('div.bc', null, tutorial, h('div.tray', { role: 'group', 'aria-label': 'Pieces' }, ...tray.map((x) => x.b), why)),
-    h('div.br', null, need, festival, go),
+    h('div.br', null, sway.el, putBack, need, go),
     tip.el);
 
   return {
@@ -160,7 +164,7 @@ export function buildHud({ act, host, sound, openSide }: Ctx): Part {
     enter() { toggle(false); whyFor = null; },
     update(s) {
       const v = s.build; if (!v) return;
-      cur = v;
+      cur = v; mode = s.mode; show(back.b, v.canHandBack);
       const again = v.title === 'Rebuild';
       const who = v.player === null ? '' : ` · player ${v.player ? 'two' : 'one'}`;
       text(day.small, `${again ? 'Night' : 'Day'} ${v.day} of ${v.days}${who}`);
@@ -170,15 +174,17 @@ export function buildHud({ act, host, sound, openSide }: Ctx): Part {
 
       for (const b of badges) {
         const st = v.tomorrow === b.k ? 'tomorrow' : v.passed.includes(b.k) ? 'passed' : 'waiting';
+        show(b.el, st !== 'waiting' || v.waiting.includes(b.k)); // the daily gap has only two tests
         attr(b.el, 'data-state', st); text(b.state, `, ${st}`);
         attr(b.el, 'title', `${TEST_NAME[b.k]}, ${st}`);
       }
       text(adviceHead, v.advice ? 'Yesterday: ' : ''); text(adviceText, v.advice ?? v.tomorrowHint);
 
       for (const t of tray) {
-        const it = v.tray.find((x) => x.kind === t.kind);
+        const at = v.tray.findIndex((x) => x.kind === t.kind), it = v.tray[at];
         show(t.b, !!it);
         if (!it) continue;
+        text(t.key, String(at + 1));
         text(t.left, it.left > 0 ? `${it.left} left` : 'None left');
         attr(t.b, 'title', null);
         const sel = v.selected === t.kind;
@@ -198,7 +204,6 @@ export function buildHud({ act, host, sound, openSide }: Ctx): Part {
       maybe(need, v.notReady);
       text(label(go), v.goLabel ?? (v.hasFrame ? 'Take the frame away' : 'Open the bridge'));
       off(go, v.notReady !== null);
-      show(festival, v.allPassed);
       tip.set(v.tip?.text ?? null, v.tip?.x ?? 0, v.tip?.y ?? 0);
       flag(tip.el, 'bad', !!v.tip?.bad);
     },
@@ -228,9 +233,9 @@ export function testHud({ act, host, openSide, keys }: Ctx): Part {
   let wasPaused = false;
 
   const hud = h('div.layer', null,
-    h('div.tl', null, day.el, worst),
+    h('div.tl', null, day.el),
     h('div.tr', null, h('div.pair', null, fast, pause, clay.el, broke)),
-    h('div.bl', null, band.el),
+    h('div.bl', null, worst, band.el),
     h('div.bc', null, tutorial),
     h('div.br', null, shout, hold), ...tags.map((t) => t.el));
   const root = h('div.hud.test', null, hud, menu);

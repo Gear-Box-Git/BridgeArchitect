@@ -149,7 +149,7 @@ export class BridgeView {
       }
       default: {
         const arch = slot.includes('arch'), right = slot.endsWith('R'), sgn = right ? 1 : -1;
-        const R = arch ? 0.42 : 0.24, len = arch ? 0.95 : 0.8, pts: THREE.Vector3[] = [];
+        const R = arch ? 0.62 : 0.24, len = arch ? 0.95 : 0.8, pts: THREE.Vector3[] = [];
         const make = (z: number) => {
           pts.length = 0;
           for (let t = 0; t <= 60; t++) pts.push(V((t / 60 - 0.5) * len, Math.cos((t / 60) * 4 * 2 * Math.PI) * R, Math.sin((t / 60) * 4 * 2 * Math.PI) * R));
@@ -158,7 +158,7 @@ export class BridgeView {
           g.translate(0, 0, z); return g;
         };
         const g = join(arch ? [make(0.7), make(-0.7)] : [make(0.85), make(-0.85)]);
-        if (!arch) { g.rotateZ(Math.PI / 2); g.translate(sgn * -0.55, -0.62, 0); }
+        if (!arch) { g.rotateZ(Math.PI / 2); g.translate(sgn * -0.55, -0.62, 0); return join([g, box(1.5, 0.2, 2.3, 0.05, WHITE, sgn * -0.15, -1.1), box(0.9, 0.34, 1.9, 0.08, WHITE, sgn * 0.15, -1.34)]); }
         else { const dir = p0.clone().sub(p1).normalize(); g.rotateZ(Math.atan2(dir.y, dir.x)); g.translate(-dir.x * 0.1 * 0 + dir.x * 0.25, dir.y * 0.25, 0); }
         return g;
       }
@@ -241,6 +241,13 @@ export class BridgeView {
     out.addVectors(a, b).multiplyScalar(0.5);
     if (k === 'brace' && this.panel(slot, d)) { const i = Number(slot.split(':')[1]); out.y = (archY(this.level, d.shape, i) + archY(this.level, d.shape, i + 1)) / 4 - 0.1; }
     return out;
+  }
+
+  /** Where a pointer can take hold of a piece: its middle, or anywhere along a cable. */
+  handles(slot: SlotId, d: Design): THREE.Vector3[] {
+    if (!slot.startsWith('cable')) return [this.anchor(slot, d, new THREE.Vector3())];
+    const [e0, e1] = this.endsOf(slot, d), a = this.rest(e0, d).clone(), b = this.rest(e1, d);
+    return [0, 0.15, 0.3, 0.45, 0.6].map((t) => b.clone().lerp(a, t));
   }
 
   // ---------- each frame ----------

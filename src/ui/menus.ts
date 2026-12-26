@@ -92,7 +92,7 @@ export function howtoScreen({ back }: MenuCtx): Part {
     h('ul.cells.four', null, ...[['Clean', 'Hardly working'], ['Fine lines', 'Working hard'], ['Dense blue', 'Close to breaking'], ['Broken', 'It falls, and its load moves next door']]
       .map(([a, b], i) => h('li.cell', null, svg(CRACKLE[i], 'ico block'), h('h3', null, a), h('p', null, b)))));
   const controls = h('div.controls', null,
-    h('section', null, h('h3', null, 'Building'), h('ul', null, ctl(svg(MOUSE('left')), 'Place a piece'), ctl(svg(MOUSE('right')), 'Remove a piece'), ctl(svg(MOUSE('drag')), 'Drag to look around'), ctl(svg(MOUSE('wheel')), 'Zoom'), ctl(key('1–6'), 'Pick a piece'))),
+    h('section', null, h('h3', null, 'Building'), h('ul', null, ctl(svg(MOUSE('left')), 'Place a piece'), ctl(svg(MOUSE('right')), 'Remove a piece'), ctl(svg(MOUSE('drag')), 'Drag to look around'), ctl(svg(MOUSE('wheel')), 'Zoom'), ctl(key('1–6'), 'Pick a piece'), ctl(key('X'), 'Remove pieces'), ctl(key('T'), 'Make pieces thicker'), ctl(key('R'), 'Straighten the view'))),
     h('section', null, h('h3', null, 'Under the bridge'), h('ul', null, ctl(key('A', 'D'), 'Move the boat, or use the mouse'), ctl(key('Space'), 'Hold to push the pole up, or hold left click'), ctl(key('B'), 'Shout “Break step”'), ctl(key('F'), 'Go faster'), ctl(key('Esc'), 'Pause'))),
     h('section', null, h('h3', null, 'Player two'), h('ul', null, ctl(key('←', '→'), 'Move the boat'), ctl(key('Enter'), 'Hold to push the pole up'))));
 

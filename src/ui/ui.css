@@ -42,6 +42,7 @@
 .ba .tag.bad { background: var(--red); } .ba .tag.pin.bad::after { border-top-color: var(--red); border-bottom-color: var(--red); }
 .ba .tag.tip { font-size: .86em; }
 .ba .toast { position: absolute; top: var(--gap); left: 50%; transform: translateX(-50%); max-width: 32cqw; width: max-content; text-align: center; background: var(--navy); z-index: 5; }
+.ba[data-screen=build] .toast { top: 30%; }
 
 /* ---- buttons: little clay keys that press down ---- */
 .ba .btn { display: inline-flex; align-items: center; justify-content: center; gap: .5em; min-height: max(40px, 2.3em); padding: .4em 1.05em .46em; border-radius: var(--r); background: var(--white); box-shadow: var(--edge) var(--navy); font-weight: 700; text-align: center; line-height: 1.12; transition: transform .12s, box-shadow .12s, background-color .12s; }
@@ -70,6 +71,8 @@
 .ba .hud, .ba .layer { position: absolute; inset: 0; }
 .ba :is(.tl, .tr, .bl, .br, .bc) { position: absolute; display: flex; flex-direction: column; gap: .6em; }
 .ba .tl { left: var(--gap); top: var(--gap); align-items: flex-start; max-width: 31cqw; }
+/* tonight's notes sit beside the day card, in the sky, so the deck below stays in view */
+.ba .tl.row { flex-direction: row; max-width: 66cqw; }
 .ba .tr { right: var(--gap); top: var(--gap); align-items: flex-end; max-width: 34cqw; }
 .ba .bl { left: var(--gap); bottom: calc(var(--gap) + .24em); align-items: flex-start; }
 .ba .br { right: var(--gap); bottom: calc(var(--gap) + .24em); align-items: flex-end; }
@@ -84,13 +87,13 @@
 .ba .test .day { min-width: 13em; } .ba .test .day .track { margin-top: .5em; }
 .ba .worst { padding: .5em .8em .62em; width: 13em; } .ba .worst span { font-weight: 500; }
 
-.ba .notes { padding: .5em .6em .6em; width: 15.4em; max-width: 100%; }
-.ba .badges { display: flex; justify-content: space-between; gap: .2em; }
+.ba .notes { padding: .5em .7em .55em; width: 25em; min-width: 0; flex-shrink: 1; }
+.ba .badges { display: flex; gap: .35em; }
 .ba .badges li { position: relative; width: 2.05em; height: 2.05em; padding: .32em; border-radius: .5em; color: var(--cobalt); background: var(--mist); pointer-events: auto; }
 .ba .badges .tick { display: none; position: absolute; right: -.22em; bottom: -.22em; width: .92em; height: .92em; padding: .14em; border-radius: 50%; background: var(--white); color: var(--navy); box-shadow: 0 0 0 .08em var(--navy); }
 .ba .badges [data-state=passed] { background: var(--cobalt); color: var(--white); } .ba .badges [data-state=passed] .tick { display: block; }
 .ba .badges [data-state=tomorrow] { background: var(--amber); color: var(--navy); }
-.ba .advice { font-size: max(12px, .74em); font-weight: 500; margin-top: .6em; line-height: 1.3; } .ba .advice b { font-weight: 800; }
+.ba .advice { font-size: max(12px, .74em); font-weight: 500; margin-top: .45em; line-height: 1.3; } .ba .advice b { font-weight: 800; }
 
 .ba .tray { position: relative; display: flex; gap: clamp(5px, .56em, 16px); }
 .ba .piece { --w: clamp(62px, 6em, 9.375cqw); position: relative; width: var(--w); padding: .5em .2em .46em; display: flex; flex-direction: column; align-items: center; text-align: center; font-size: .92em; font-weight: 700; }
@@ -99,7 +102,7 @@
 .ba .piece kbd { position: absolute; left: .4em; top: .4em; background: none; padding: 0; min-width: 0; color: #4a568a; }
 .ba .piece[aria-pressed=true] { background: var(--amber); } .ba .piece[aria-pressed=true] .ico path, .ba .piece[aria-pressed=true] .ico rect { fill: var(--white); } .ba .piece[aria-pressed=true] .ico :is(path[stroke-width="7"], path[d^="M36"]) { fill: none; } .ba .piece[aria-pressed=true] kbd { color: var(--navy); }
 .ba .piece[aria-disabled=true] { background: var(--mist); color: #4a568a; } .ba .piece[aria-disabled=true] .ico { opacity: .45; }
-.ba .why { position: absolute; bottom: calc(100% + .5em); left: calc((var(--col) + .5) / 6 * 100%); transform: translateX(-50%); width: max-content; max-width: 17em; font-size: max(12px, .8em); z-index: 3; }
+.ba .why { position: absolute; bottom: calc(100% + .5em); left: calc((var(--col) + .5) / var(--cols, 6) * 100%); transform: translateX(-50%); width: max-content; max-width: 17em; font-size: max(12px, .8em); z-index: 3; }
 .ba .tutor { max-width: min(30em, 46cqw); text-align: center; font-size: .9em; }
 .ba .need { font-size: max(12px, .78em); max-width: 15em; background: var(--navy); }
 .ba .build .br { max-width: min(12em, 19cqw); } .ba .build .br .btn { width: 100%; padding-inline: .6em; }

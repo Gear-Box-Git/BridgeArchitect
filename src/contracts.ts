@@ -71,6 +71,8 @@ export interface Cast {
   deckLamp(): THREE.Object3D;
   /** a music note, red or blue, that the caller animates */
   note(red: boolean): THREE.Object3D;
+  /** free the shared shapes, once nothing from this cast is on the stage */
+  dispose(): void;
 }
 
 // ---------------------------------------------------------------- sound (src/audio/audio.ts)
@@ -129,7 +131,7 @@ export interface BuildView {
   tip: { text: string; x: number; y: number; bad: boolean } | null;
   player: 0 | 1 | null;      // whose turn, in two-player modes
   goLabel: string | null;    // replaces the big button's words, for handing over in two-player modes
-  allPassed: boolean;        // every test passed, so the festival can be brought forward
+  canHandBack: boolean;      // two banks: player two may return the bridge to player one
 }
 export interface TestView {
   day: number; days: number; kind: TrialKind; name: string; status: string;
@@ -182,7 +184,8 @@ export interface UIActions {
   putBack(): void;           // replace everything that broke yesterday
   clearAll(): void;
   startTest(): void;         // take the frame away
-  startFestival(): void;     // skip ahead once every test has passed
+  startFestival(): void;     // straight to the festival, for automated play
+  handBack(): void;          // two banks: back to the left bank
   shout(): void;
   toggleFast(): void; togglePause(): void;
   next(): void;              // leave a result, festival or handover screen
@@ -192,7 +195,7 @@ export interface UIActions {
   setOrder(o: TestKind[]): void; confirmOrder(): void;
   resetProgress(): void;
   quitApp(): void;
-  copy(text: string): void;
+  copy(text: string): Promise<boolean>;
 }
 export interface UI { render(s: UIState): void }
 export type CreateUI = (host: HTMLElement, act: UIActions, sound: (n: SoundName) => void) => UI;

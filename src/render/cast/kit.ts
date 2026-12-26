@@ -74,6 +74,7 @@ export interface Kit {
   gloss: THREE.MeshStandardMaterial;
   steel: THREE.MeshStandardMaterial;
   glow: THREE.MeshStandardMaterial;
+  dispose(): void;
 }
 
 export function createKit(quality: Quality): Kit {
@@ -87,7 +88,7 @@ export function createKit(quality: Quality): Kit {
   const glow = std(0.7, 0);
   glow.emissive.setHex(0xffb266);
   glow.emissiveIntensity = 0.85;
-  return {
+  const kit: Kit = {
     quality, seg,
     ball,
     face: new THREE.SphereGeometry(1, seg(44), seg(30)),
@@ -146,7 +147,14 @@ export function createKit(quality: Quality): Kit {
     gloss: std(0.28, 0),
     steel: std(0.24, 0.25),
     glow,
+    dispose() {
+      for (const g of store.values()) g.dispose();
+      store.clear();
+      for (const g of [ball, ball.userData['small'] as THREE.BufferGeometry, kit.face, kit.rod, kit.box]) g.dispose();
+      for (const m of [kit.clay, kit.gloss, kit.steel, kit.glow]) m.dispose();
+    },
   };
+  return kit;
 }
 
 function raw(pos: number[], nor: number[], idx: number[]): THREE.BufferGeometry {
