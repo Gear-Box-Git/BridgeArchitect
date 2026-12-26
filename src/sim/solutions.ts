@@ -1,0 +1,83 @@
+/**
+ * One worked answer for every test in every gorge, all found standing hands-off by the real rules.
+ * tests/proof.test.ts replays them, and the game may show `why` as a hint.
+ */
+import { levelById } from './levels.ts';
+import type { Design, FrameShape, Level, TrialKind } from './types.ts';
+
+export interface Recipe {
+  shape?: FrameShape; arch?: boolean; posts?: boolean | number[]; piers?: number[]; braces?: number[];
+  springs?: string[]; cables?: string[]; thick?: string[];
+}
+/** A full deck, arch and row of posts unless told otherwise. `thick` takes slots or whole kinds. */
+export function build(l: Level, o: Recipe = {}): Design {
+  const s: string[] = [], arch = o.arch ?? l.hasFrame;
+  for (let i = 0; i < l.bays; i++) { s.push(`slab:${i}`); if (arch) s.push(`arch:${i}`); }
+  if (arch && o.posts !== false) for (let i = 1; i < l.bays; i++) if (!Array.isArray(o.posts) || o.posts.includes(i)) s.push(`post:${i}`);
+  o.piers?.forEach((i) => s.push(`pier:${i}`)); o.braces?.forEach((i) => s.push(`brace:${i}`));
+  o.springs?.forEach((i) => s.push(`spring:${i}`)); o.cables?.forEach((i) => s.push(`cable:${i}`));
+  return { shape: o.shape ?? 'low', pieces: s.map((slot) => o.thick?.some((t) => slot === t || slot.startsWith(t + ':')) ? { slot, thick: true } : { slot }) };
+}
+
+export interface Solution { gorge: string; test: TrialKind | 'light'; why: string; recipe: Recipe; design: Design }
+
+const FEET = ['deckL', 'deckR', 'archL', 'archR'];
+const LEAN = ['3:L', '4:L', '5:L', '6:L'];
+const FAN = ['2:L', '3:L', '4:L', '5:L', '6:L', '7:R', '8:R', '9:R', '10:R', '11:R'];
+const A: [string, Solution['test'], string, Recipe][] = [
+  ['potters', 'weight', 'Two posts in the river hold up the middle, where the cart stops.', { piers: [3, 5] }],
+  ['potters', 'flood', 'Take the posts out of the river and the logs have nothing to hit.', {}],
+  ['potters', 'band', 'One cross brace at each end lifts the sway well above the band’s beat.', { braces: [0, 7] }],
+  ['potters', 'wind', 'Braces at both ends and firm feet keep the deck from twisting in the gale.', { braces: [0, 1, 6, 7] }],
+  ['potters', 'frost', 'Spring feet at all four corners let the bridge shrink without tearing.', { springs: FEET }],
+  ['potters', 'quake', 'Spring feet follow the moving cliff, and with no braces the bridge can flex.', { springs: FEET }],
+  ['potters', 'festival', 'Two braces at each end answer both the band and the wind.', { braces: [0, 1, 6, 7] }],
+  ['potters', 'light', 'A plain arch with one brace at each end is enough.', { braces: [0, 7] }],
+
+  ['narrows', 'wind', 'Braces at both ends and firm feet keep the deck from twisting in the gale.', { braces: [0, 1, 7, 8] }],
+  ['narrows', 'weight', 'A heavy cart needs river posts under the middle and two braces at each end.', { piers: [3, 6], braces: [0, 1, 7, 8] }],
+  ['narrows', 'frost', 'Spring feet at all four corners let the bridge shrink without tearing.', { springs: FEET }],
+  ['narrows', 'band', 'Two braces at each end lift the sway well above the band’s beat.', { braces: [0, 1, 7, 8] }],
+  ['narrows', 'flood', 'No posts in the river for the logs to hit; the braces only have the side wind to hold.', { braces: [0, 8] }],
+  ['narrows', 'quake', 'Spring feet follow the moving cliff, and with no braces the bridge can flex.', { springs: FEET }],
+  ['narrows', 'festival', 'River posts for the cart and braces for the band; there are no logs tonight.', { piers: [3, 6], braces: [0, 1, 7, 8] }],
+  ['narrows', 'light', 'Three braces at each end do the work of the river posts.', { braces: [0, 1, 2, 6, 7, 8], thick: ['slab:3', 'slab:5'] }],
+
+  ['ledge', 'band', 'Cables from the left mast take weight off the ledge, and braces lift the sway off the beat.', { braces: [0, 1, 8, 9], cables: LEAN }],
+  ['ledge', 'weight', 'A tall arch pushes less on the ledge, and left-hand cables lift the middle.', { shape: 'tall', braces: [0, 1, 8, 9], cables: ['4:L', '5:L', '6:L', '7:L'] }],
+  ['ledge', 'quake', 'A tall arch rests lightly on the ledge while spring feet follow the cliff.', { shape: 'tall', springs: FEET }],
+  ['ledge', 'flood', 'A low arch stays above the logs, and left-hand cables ease the ledge.', { braces: [0, 1, 8, 9], cables: LEAN }],
+  ['ledge', 'wind', 'Braced ends stand firm in the gale while left-hand cables ease the ledge.', { braces: [0, 1, 8, 9], cables: LEAN }],
+  ['ledge', 'frost', 'A tall arch rests lightly on the ledge while spring feet let it shrink.', { shape: 'tall', springs: FEET }],
+  ['ledge', 'festival', 'A tall, braced arch with cables from the left mast keeps the ledge happy all evening.', { shape: 'tall', braces: [0, 1, 8, 9], cables: ['4:L', '5:L', '6:L', '7:L'] }],
+  ['ledge', 'light', 'A tall, braced arch with one long cable; the posts beside the cliffs can be spared.', { shape: 'tall', braces: [0, 1, 8, 9], posts: [2, 3, 4, 5, 6, 7, 8], cables: ['5:L'] }],
+
+  ['icehouse', 'frost', 'Spring feet at all four corners let the bridge shrink without tearing.', { springs: FEET }],
+  ['icehouse', 'band', 'Firm feet and braces keep the bridge off the beat.', { braces: [0, 1, 7, 8] }],
+  ['icehouse', 'weight', 'River posts carry the cart, and springs on the right let the frost pull.', { piers: [3, 6], springs: ['deckR', 'archR'] }],
+  ['icehouse', 'quake', 'Spring feet follow the moving cliff, and with no braces the bridge can flex.', { springs: FEET }],
+  ['icehouse', 'wind', 'Firm feet and braced ends hold still in the gale.', { braces: [0, 1, 7, 8] }],
+  ['icehouse', 'flood', 'Nothing stands in the river, and springs take care of the frost.', { springs: FEET }],
+  ['icehouse', 'festival', 'Firm feet and two braces at each end answer the band and the wind.', { braces: [0, 1, 7, 8] }],
+  ['icehouse', 'light', 'Two braces at each end and nothing in the river.', { braces: [0, 1, 7, 8] }],
+
+  ['shelf', 'quake', 'Spring feet follow the moving cliff, and with no braces the bridge can flex.', { springs: FEET }],
+  ['shelf', 'wind', 'Braced ends and firm feet hold still in the gale.', { braces: [0, 1, 8, 9] }],
+  ['shelf', 'weight', 'Springs under the deck give way to the creeping cliff, and braces stiffen the arch for the cart.', { braces: [0, 1, 8, 9], springs: ['deckL', 'deckR'] }],
+  ['shelf', 'frost', 'Spring feet at all four corners let the bridge shrink without tearing.', { springs: FEET }],
+  ['shelf', 'flood', 'A low arch and nothing in the river give the logs no target.', { springs: FEET }],
+  ['shelf', 'band', 'Two braces at each end lift the sway well above the band’s beat.', { braces: [0, 1, 8, 9] }],
+  ['shelf', 'festival', 'Two braces at each end on firm feet.', { braces: [0, 1, 8, 9] }],
+  ['shelf', 'light', 'Two braces at each end; the posts beside the cliffs can be spared.', { braces: [0, 1, 8, 9], posts: [2, 3, 4, 5, 6, 7, 8] }],
+
+  ['drop', 'weight', 'Cables shared between both masts and thick slabs carry the cart.', { cables: FAN, thick: ['slab'] }],
+  ['drop', 'frost', 'Springs under both ends of the deck let it shrink.', { cables: FAN, springs: ['deckL', 'deckR'] }],
+  ['drop', 'wind', 'Thick slabs, braced ends and firm feet stand up to the gale.', { cables: FAN, braces: [0, 1, 11, 12], thick: ['slab'] }],
+  ['drop', 'band', 'Firm ends and thick slabs barely bounce under the band.', { cables: FAN, thick: ['slab'] }],
+  ['drop', 'quake', 'Springs under both ends of the deck follow the moving cliff.', { cables: FAN, springs: ['deckL', 'deckR'] }],
+  ['drop', 'flood', 'Thick slabs and braced, firm ends shrug off the logs that come over the falls.', { cables: FAN, braces: [0, 1, 11, 12], thick: ['slab'] }],
+  ['drop', 'festival', 'Thick slabs, firm ends and two braces at each end.', { cables: FAN, braces: [0, 1, 11, 12], thick: ['slab'] }],
+  ['drop', 'light', 'The same bridge is already light: there is no arch to pay for.', { cables: FAN, braces: [0, 1, 11, 12], thick: ['slab'] }],
+];
+export const SOLUTIONS: Solution[] = A.map(([gorge, test, why, recipe]) => ({ gorge, test, why, recipe, design: build(levelById(gorge), recipe) }));
+export const solutionsFor = (gorge: string): Solution[] => SOLUTIONS.filter((s) => s.gorge === gorge);
