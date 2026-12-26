@@ -1,3 +1,4 @@
+import { player } from '../scripts/pilot.ts';
 import { describe, expect, it } from 'vitest';
 import { Frame, type Beam, type Section } from '../src/sim/frame.ts';
 import * as P from '../src/sim/params.ts';
@@ -102,7 +103,13 @@ describe('bridge model', () => {
     const v = runTrial(l, open, 'weight');
     expect(v.passed).toBe(false);
     expect(v.broken.length).toBeGreaterThan(3);
-    expect(runTrial(l, build(l), 'weight').passed).toBe(true);
+    expect(runTrial(l, build(l), 'flood').passed).toBe(true);
+  });
+  it('day one: the cart breaks a plain arch, unless the player follows it with the pole', () => {
+    expect(runTrial(l, build(l), 'weight').passed).toBe(false);
+    const follow = runTrial(l, build(l), 'weight', {}, player());
+    expect(follow.passed).toBe(true);
+    expect(follow.usedPole).toBe(true);
   });
   it('the pole relieves the block it holds and raises its neighbours', () => {
     const x = -1.5, held = 'arch:3', run = (up: boolean) => {

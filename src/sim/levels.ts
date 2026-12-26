@@ -16,7 +16,7 @@ export const LEVELS: Level[] = [
     brief: 'Close the arch from cliff to cliff and stand a post on every joint. Watch the crackle: the brightest piece breaks first.',
     bays: 8, piers: [3, 5], stock: { slab: 8, arch: 8, post: 9, cable: 4, brace: 6, spring: 4 },
     order: ['weight', 'flood', 'band', 'wind', 'frost', 'quake'],
-    cart: 2.6, bandHz: 2.8, gale: 1.2, frost: 7e-4, quakeX: 0.0095, quakeRoll: 0.0085, quakeShake: 0.0007,
+    cart: 4, bandHz: 2.8, band: 1.2, gale: 1.2, frost: 7e-4, quakeX: 0.0095, quakeRoll: 0.0085, quakeShake: 0.0007,
   },
   {
     ...base, id: 'narrows', name: 'Whistling Narrows',
@@ -24,7 +24,7 @@ export const LEVELS: Level[] = [
     brief: 'Every test comes with a side wind, so spring feet are always being pushed. Brace the end bays first.',
     bays: 9, piers: [3, 6], stock: { slab: 9, arch: 9, post: 10, cable: 4, brace: 6, spring: 4 },
     order: ['wind', 'weight', 'frost', 'band', 'flood', 'quake'],
-    cart: 6.4, bandHz: 2.4, gale: 0.95, windBase: 0.25, frost: 5.5e-4, quakeX: 0.008, quakeZ: 0.005, quakeRoll: 0.003,
+    cart: 6.4, bandHz: 2.4, band: 1.2, gale: 0.95, windBase: 0.25, frost: 5.5e-4, quakeX: 0.008, quakeZ: 0.005, quakeRoll: 0.003,
   },
   {
     ...base, id: 'ledge', name: 'Weak Ledge',
@@ -32,7 +32,7 @@ export const LEVELS: Level[] = [
     brief: 'Hang weight from the left mast with cables. A tall arch also pushes less on the ledge than a low one.',
     bays: 10, piers: [3, 6], ledge: 235,
     order: ['band', 'weight', 'quake', 'flood', 'wind', 'frost'],
-    cart: 2.6, bandHz: 2.1, gale: 0.62, quakeX: 0.007, quakeRoll: 0.0115,
+    cart: 2.6, bandHz: 2.1, gale: 0.65, frost: 5.6e-4, quakeX: 0.007, quakeRoll: 0.0115,
   },
   {
     ...base, id: 'icehouse', name: 'Icehouse Ford',
@@ -40,7 +40,7 @@ export const LEVELS: Level[] = [
     brief: 'The whole bridge shrinks and stretches in every test. Spring feet let it move, but they bounce with the band and slip in a gale.',
     bays: 9, piers: [3, 6], thaw: 0.12, stock: { slab: 9, arch: 9, post: 10, cable: 4, brace: 6, spring: 4 },
     order: ['frost', 'band', 'weight', 'quake', 'wind', 'flood'],
-    cart: 3.4, bandHz: 2, gale: 0.68, frost: 8e-4, quakeX: 0.0077, quakeRoll: 0.0105,
+    cart: 4, bandHz: 2, band: 1.3, gale: 0.68, frost: 8e-4, quakeX: 0.0077, quakeRoll: 0.0105,
   },
   {
     ...base, id: 'shelf', name: 'Rumble Shelf',
@@ -48,7 +48,7 @@ export const LEVELS: Level[] = [
     brief: 'The gap is wider every morning, so a firm bridge starts each test already stretched. Take the gale early if you can.',
     bays: 10, piers: [4, 6], creep: 0.0003,
     order: ['quake', 'wind', 'weight', 'frost', 'flood', 'band'],
-    cart: 3, bandHz: 1.8, gale: 0.5, frost: 5e-4, quakeX: 0.0055, quakeRoll: 0.0125, quakeShake: 0.0005,
+    cart: 3.2, bandHz: 1.8, band: 1.1, gale: 0.5, frost: 5e-4, quakeX: 0.0055, quakeRoll: 0.0125, quakeShake: 0.0005,
   },
   {
     ...base, id: 'drop', name: 'The Long Drop',

@@ -16,7 +16,7 @@ export const player = (): Pilot => {
     return { poles: [{ x, up }], shout: t.kind === 'band' && t.model.pieces.some((p) => !p.gone && p.crackle > 0.7) };
   };
 };
-if (process.argv[1].endsWith('pilot.ts')) for (const l of LEVELS) {
+if (process.argv[1]?.endsWith('scripts/pilot.ts')) for (const l of LEVELS) {
   const ds = l.hasFrame ? { plain: build(l), 'one brace each end': build(l, { braces: [0, l.bays - 1] }), 'two springs': build(l, { springs: ['deckR', 'archR'] }) } : { cables: build(l, { cables: ['3:L', '5:L', '7:L', '6:R', '8:R', '10:R'] }), fan: build(l, { cables: ['2:L', '3:L', '4:L', '5:L', '6:L', '7:R', '8:R', '9:R', '10:R', '11:R'] }) };
   for (const [n, d] of Object.entries(ds)) console.log(l.id.padEnd(9), n.padEnd(19), TESTS.map((k) => { const a = runTrial(l, d, k, { day: 4 }), b = runTrial(l, d, k, { day: 4 }, player()); return `${k} ${a.passed ? 'ok' : '--'}>${b.passed ? 'ok' : '--'}`; }).join('  '));
 }

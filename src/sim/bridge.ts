@@ -130,7 +130,7 @@ export function buildModel(level: Level, design: Design): Model {
     else if (k === 'arch') { nodes = [arch[i], arch[i + 1]]; els = [beam(arch[i], arch[i + 1], pick(P.ARCH))]; }
     else if (k === 'post') { nodes = [arch[i], deck[i]]; 
       // collars let short posts rock a little, otherwise the stubby ones by the crown take every side load
-      const sec = pick(P.POST), h = P.DECK_Y - archY(level, design.shape, i), rock = Math.min(1, (h / 3.2) ** 3);
+      const sec = pick(P.POST), h = P.DECK_Y - archY(level, design.shape, i), rock = P.ROCK * Math.min(1, (h / 3.2) ** 3);
       els = [beam(arch[i], deck[i], { ...sec, Iz: sec.Iz * rock })];
     }
     else if (k === 'pier') {

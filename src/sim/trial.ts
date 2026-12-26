@@ -1,11 +1,11 @@
-import type { Beam, Spring } from './frame.ts';
+import type { Bar, Beam } from './frame.ts';
 import { Frame } from './frame.ts';
 import * as P from './params.ts';
 import { applyWeight, buildModel, pieceUse, span, type Model, type PieceState } from './bridge.ts';
 import type { Design, Level, SlotId, TrialKind } from './types.ts';
 
 export interface PoleInput { x: number; up: boolean }
-export interface Pole { x: number; up: boolean; slot: SlotId | null; force: number; spent: number }
+export interface Pole { x: number; up: boolean; slot: SlotId | null; force: number; spent: number; held: number }
 export type Phase = 'settle' | 'load' | 'after' | 'done';
 
 export type TrialEvent =
@@ -20,6 +20,9 @@ export type TrialEvent =
 
 export interface Log { x: number; z: number; hitAt: number; target: number; node: number; done: boolean }
 export interface Marcher { x: number; phase: number }
+
+/** A pole pressed against the inside of a span: one spring upwards, one sideways. */
+interface Rig { lift: Bar; side: Bar; beam: Beam | null; load: Float64Array; moment: number; from: number }
 
 export interface TrialOptions {
   day?: number; seed?: number;
@@ -70,7 +73,7 @@ export class Trial {
   ledgeUse = 0;
   private ledgeDamage = 0;
   private rand: () => number;
-  private poleSprings: { nodes: number[]; springs: Spring[] }[];
+  private poleSprings: Rig[];
   private beatPhase = 0;
   private endClock = 0;
   private rattlePhase = 0;
@@ -84,11 +87,11 @@ export class Trial {
     this.model = buildModel(level, design);
     this.duration = DURATION[kind];
     const half = span(level) / 2;
-    this.poles = Array.from({ length: poleCount }, (_, i) => ({ x: poleCount === 1 ? 0 : (i ? half / 2 : -half / 2), up: false, slot: null, force: 0, spent: 0 }));
+    this.poles = Array.from({ length: poleCount }, (_, i) => ({ x: poleCount === 1 ? 0 : (i ? half / 2 : -half / 2), up: false, slot: null, force: 0, spent: 0, held: 0 }));
     const f = this.model.frame;
     this.poleSprings = this.poles.map(() => {
-      const springs = [0, 1].map(() => { const s = Frame.spring(this.model.deck[0], [0, 0, 0, 0, 0, 0]); s.active = false; f.elements.push(s); return s; });
-      return { nodes: [], springs };
+      const [a, b] = this.model.deck, mk = () => { const e = Frame.bar(f.pos, a, b, [0, 0, 0], [0, 0, 0], 0); e.active = false; f.elements.push(e); return e; };
+      return { lift: mk(), side: mk(), beam: null, load: new Float64Array(12), moment: 0, from: 0 };
     });
     if (kind === 'band' || kind === 'festival') {
       const count = kind === 'band' ? 9 : 6;
@@ -124,11 +127,12 @@ export class Trial {
     }
   }
 
-  /** The lowest piece above a boat at x: an arch block if there is one, otherwise a slab. */
+  /** What a pole at x would hold: the arch block, or the slab above it when that is the one in trouble. */
   pieceAbove(x: number): PieceState | null {
     const l = this.level, i = Math.floor((x + span(l) / 2) / l.bay);
     const a = this.model.bySlot.get(`arch:${i}`), s = this.model.bySlot.get(`slab:${i}`);
-    return a && !a.gone ? a : s && !s.gone ? s : null;
+    const A = a && !a.gone ? a : null, S = s && !s.gone ? s : null;
+    return A && S ? (S.crackle > 0.4 && S.crackle > A.crackle + 0.08 ? S : A) : A ?? S;
   }
 
   shout(): boolean {
@@ -159,36 +163,45 @@ export class Trial {
         this.usedPole = true;
         pole.spent += P.DT;
         pole.force = 0;
-        rig.springs.forEach((s) => {
-          const f = s.k[1] * (s.ground[1] - this.model.frame.u[this.model.frame.eq[s.a] + 1]);
-          // a pole pushes, it cannot pull
-          const on = s.active ? f > -0.2 : f > 0.2;
-          if (on !== s.active) { s.active = on; this.model.frame.invalidate(); }
-          if (on) pole.force += Math.max(0, f);
-        });
+        rig.lift.free = rig.from + P.POLE.push / P.POLE.k * smooth(pole.held / 0.3);
+        pole.held += P.DT;
+        const f = -rig.lift.N;
+        // a pole pushes, it cannot pull
+        const on = rig.lift.active ? f > -0.2 : f > 0.2;
+        if (on !== rig.lift.active) { rig.lift.active = on; this.model.frame.invalidate(); }
+        pole.force = on ? Math.max(0, f) : 0;
       } else pole.force = 0;
     });
   }
 
-  private press(pole: Pole, rig: { nodes: number[]; springs: Spring[] }, target: PieceState): void {
-    const f = this.model.frame;
-    const [a, b] = target.nodes, xa = f.pos[a][0], xb = f.pos[b][0];
-    const s = Math.min(0.9, Math.max(0.1, (pole.x - xa) / (xb - xa)));
-    rig.springs.forEach((sp, i) => {
-      const node = i ? b : a, share = i ? s : 1 - s, e = f.eq[node];
-      sp.a = node;
-      sp.k[1] = P.POLE.k * share; sp.k[2] = P.POLE.side * share;
-      sp.ground[1] = f.u[e + 1] + P.POLE.push / P.POLE.k;
-      sp.ground[2] = f.u[e + 2];
-      sp.active = true;
-    });
-    pole.slot = target.slot;
+  private press(pole: Pole, rig: Rig, target: PieceState): void {
+    const f = this.model.frame, beam = target.elements[0] as Beam, [a, b] = target.nodes, xa = f.pos[a][0], xb = f.pos[b][0];
+    const s = Math.min(0.9, Math.max(0.1, (pole.x - xa) / (xb - xa))), L = beam.L, r = 1 - s, sin = beam.R[1], cos = beam.R[4];
+    // what a unit push at this point does to the two ends of the piece
+    const q = rig.load;
+    q.fill(0);
+    q[0] = sin * r; q[6] = sin * s;
+    q[1] = cos * r * r * (1 + 2 * s); q[7] = cos * s * s * (1 + 2 * r);
+    q[5] = cos * s * r * r * L; q[11] = -cos * s * s * r * L;
+    rig.moment = -cos * Math.min(s, r) * L / 2;
+    const { lift, side } = rig, R = beam.R;
+    lift.B.fill(0); side.B.fill(0);
+    for (const o of [0, 6]) {
+      lift.B[o] = R[0] * q[o] + R[3] * q[o + 1]; lift.B[o + 1] = R[1] * q[o] + R[4] * q[o + 1]; lift.B[o + 5] = q[o + 5];
+      side.B[o + 2] = o ? s : r;
+    }
+    let up = 0, across = 0;
+    for (const e of [lift, side]) { e.a = a; e.b = b; e.L = 1; e.active = true; }
+    lift.EA = P.POLE.k; side.EA = P.POLE.side;
+    [a, b].forEach((n, i) => { const g = f.eq[n]; for (let d = 0; d < 6; d++) { up += lift.B[i * 6 + d] * f.u[g + d]; across += side.B[i * 6 + d] * f.u[g + d]; } });
+    rig.from = up; lift.free = up; side.free = across; lift.N = 0;
+    rig.beam = beam; pole.slot = target.slot; pole.held = 0;
     f.invalidate();
   }
 
-  private release(pole: Pole, rig: { springs: Spring[] }): void {
-    for (const s of rig.springs) s.active = false;
-    pole.slot = null; pole.force = 0;
+  private release(pole: Pole, rig: Rig): void {
+    rig.lift.active = rig.side.active = false; rig.lift.EA = rig.side.EA = 0;
+    rig.beam = null; pole.slot = null; pole.force = 0;
     this.model.frame.invalidate();
   }
 
@@ -206,6 +219,13 @@ export class Trial {
     f.clearLoads();
     const settle = smooth(this.t / 1.6);
     applyWeight(m, settle);
+    // the held piece carries the push inside its span, so its own bending has to know about it
+    this.poles.forEach((p, k) => {
+      const rig = this.poleSprings[k];
+      if (!rig.beam || !rig.lift.active || p.force <= 0) return;
+      for (let i = 0; i < 12; i++) rig.beam.fef[i] += rig.load[i] * p.force;
+      rig.beam.m0 += rig.moment * p.force;
+    });
     for (const k of ['deckL', 'deckR', 'archL', 'archR'] as const) m.supports[k].wound = settle;
     const on = this.phase === 'load', festival = kind === 'festival';
 
