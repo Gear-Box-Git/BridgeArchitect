@@ -16,8 +16,8 @@ The program is not code signed, so Windows SmartScreen may say it is unrecognise
 | | |
 |---|---|
 | Build | click or drag over the glowing spaces, right-click a piece to take it away, `1`–`6` pick a piece, `X` remove, `T` thicker, `Ctrl+Z` undo |
-| Look | drag the background, wheel to zoom |
-| Test | the boat follows the mouse (or `A` `D`), hold the button or `Space` to push the pole up |
+| Look | drag the background, wheel to zoom, `R` to straighten the view |
+| Test | the boat follows the mouse (or `A` `D`), hold the button or `Space` to push the pole up under the brightest crackle |
 | | `B` shouts “Break step!” once, `F` speeds up, `Esc` pauses, `F11` full screen |
 | Player two | arrow keys and `Enter` |
 
@@ -27,6 +27,7 @@ The program is not code signed, so Windows SmartScreen may say it is unrecognise
 npm install
 npm run dev        # play in a browser
 npm test           # physics, proof and sound tests
+node scripts/flows.cjs   # after npm run build: plays every gorge and mode in a browser (needs Playwright)
 npm run dist:win   # the .exe and .zip, into release/
 ```
 

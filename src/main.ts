@@ -221,7 +221,7 @@ function finish(t: Trial): void {
   result = {
     day, days: level.days, kind, name: TEST_NAME[kind], passed: !t.failed, first: first ? nameOf(first) : null, why: first ? x.why : null, fix: t.failed ? r.advice : null,
     peak: t.peakSlot ? { name: nameOf(t.peakSlot), use: Math.min(1, t.peak) } : null, brokenCount: lost.length, usedPole: t.usedPole,
-    next: cap(TEST_PHRASE[C.tomorrow(level, r)]), daysLeft: level.days - r.day,
+    next: cap(TEST_PHRASE[C.tomorrow(level, r)]), daysLeft: level.days - day,
   };
   persist(); go('result');
 }
@@ -378,7 +378,7 @@ function buildView(): BuildView {
   if (half) ready = leftBankOpen();
   const tip = hover && pointer.inside ? tipFor(hover) : null, showSway = sway && (k === 'band' || k === 'festival' || run!.passed.includes('band') || selected === 'brace' || selected === 'spring');
   return {
-    gorge: level.name, day: r.day, days: level.days, title: r.day === 1 ? 'Build' : 'Rebuild', tomorrow: k, tomorrowName: TEST_PHRASE[k], tomorrowHint: r.day === 1 && k !== 'festival' ? `${HINT[k]} ${level.brief}` : HINT[k],
+    gorge: level.name, day: r.day, days: level.days, title: r.day === 1 ? 'Build' : 'Rebuild', tomorrow: k, tomorrowName: TEST_PHRASE[k], tomorrowHint: r.day === 1 && k !== 'festival' && mode !== 'daily' ? `${HINT[k]} ${level.brief}` : HINT[k],
     passed: r.passed, waiting: r.queue, clay: clay(d), clayMax: level.clay, light: level.light,
     tray: PIECES.filter((p) => level.stock[p] > 0).map((kind) => ({ kind, left: C.left(level, d, kind), total: level.stock[kind], why: WHY[kind] })),
     selected: tool === 'place' ? selected : null, tool, hasFrame: level.hasFrame, shape: d.shape,
@@ -538,13 +538,14 @@ startAttract(); stage.onSplash = (x, s) => { if (s > 0.3) audio.play('splash', M
 scoreMood();
 
 // A handle for automated playtests: drive the real game without waiting for real time.
-interface Probe { act: UIActions; tick(dt: number): void; stop(): void; state(): UIState; place(slots: SlotId[], shape?: Design['shape']): void; poles(p: PoleInput[]): void; stage: Theatre; trial(): Trial | null; levels: typeof LEVELS; solutions: typeof solutionsFor; tests: typeof TESTS }
+interface Probe { act: UIActions; tick(dt: number): void; stop(): void; state(): UIState; place(slots: SlotId[], shape?: Design['shape']): void; thicken(slot: SlotId): void; poles(p: PoleInput[]): void; stage: Theatre; trial(): Trial | null; levels: typeof LEVELS; solutions: typeof solutionsFor; tests: typeof TESTS }
 declare global { interface Window { game?: Probe } }
 if (new URLSearchParams(location.search).has('probe')) {
   window.game = {
     act, tick, state: view, stage, trial: () => trial, levels: LEVELS, solutions: solutionsFor, tests: TESTS,
     stop: () => stage.renderer.setAnimationLoop(null),
     place: (slots, shape) => { if (run) { let d: Design = { shape: shape ?? run.design.shape, pieces: run.design.pieces }; for (const s of slots) if (C.placeProblem(level, d, s) === null) d = C.place(d, s); edit(d); } },
+    thicken: (slot) => { thickTo = true; thicken(slot); },
     poles: (p) => { trial?.step(p); },
   };
 }

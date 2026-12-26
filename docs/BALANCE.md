@@ -121,7 +121,9 @@ Each test ran on the day it would come if nothing ever failed, which is the kind
 | Rumble Shelf | 2.4 | 1 / 284 | 2 / 999 | 0.955 |
 | The Long Drop | 2.6 | 1 / 240 | 1 / 440 | 2.363 |
 
-That is 6487 designs on the current numbers, on top of about 20,000 on the tuning before the post collars and the pole
+Two later Rumble Shelf runs (689 more designs) ended at 2.34 and 2.32, still failing.
+
+That is 6487 designs in the table on the current numbers, on top of about 20,000 on the tuning before the post collars and the pole
 were changed. This is strong search evidence, not a mathematical proof. On Rumble Shelf one design does pass both the gale and
 the frost; it breaks in the cart test and the rumble. The nearest misses are stored in `NEAREST` in `src/sim/solutions.ts`
 and `tests/proof.test.ts` checks that each still fails.
@@ -129,5 +131,10 @@ and `tests/proof.test.ts` checks that each still fails.
 ## The pole
 
 `scripts/pilot.ts` plays marginal bridges with no help and with a simple player who props the brightest piece.
-On day one a plain arch breaks under the cart alone and stands when the player follows the cart with the pole. In a gale the
+On day one a plain arch breaks under the cart alone and stands when the player keeps the pole under the brightest crackle.
+Just following the cart, or holding one spot, mostly fails: the arch cracks away from the load. In a gale the
 place to hold is the middle of the bridge.
+
+A simple player (looks three times a second, props the worst piece) saved 13 of 109 failing cases across six ordinary designs in
+the five arch gorges, and spoiled 1. Before held pieces were steadied it saved 7 and spoiled 2. The stored answers and near misses
+were also replayed with this player: no design passed more than five of the six tests.
