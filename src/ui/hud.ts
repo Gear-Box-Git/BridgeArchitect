@@ -196,7 +196,7 @@ export function buildHud({ act, host, sound, openSide }: Ctx): Part {
 
       maybe(tutorial, v.tutorial);
       maybe(need, v.notReady);
-      text(label(go), v.hasFrame ? 'Take the frame away' : 'Open the bridge');
+      text(label(go), v.goLabel ?? (v.hasFrame ? 'Take the frame away' : 'Open the bridge'));
       off(go, v.notReady !== null);
       show(festival, v.allPassed);
       tip.set(v.tip?.text ?? null, v.tip?.x ?? 0, v.tip?.y ?? 0);

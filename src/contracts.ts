@@ -128,6 +128,7 @@ export interface BuildView {
   /** hovered slot tip */
   tip: { text: string; x: number; y: number; bad: boolean } | null;
   player: 0 | 1 | null;      // whose turn, in two-player modes
+  goLabel: string | null;    // replaces the big button's words, for handing over in two-player modes
   allPassed: boolean;        // every test passed, so the festival can be brought forward
 }
 export interface TestView {
@@ -186,6 +187,7 @@ export interface UIActions {
   toggleFast(): void; togglePause(): void;
   next(): void;              // leave a result, festival or handover screen
   retryGorge(): void;
+  retryNight(): void;        // rebuild the fallen bridge and hold the festival again
   quitToMap(): void;
   setOrder(o: TestKind[]): void; confirmOrder(): void;
   resetProgress(): void;

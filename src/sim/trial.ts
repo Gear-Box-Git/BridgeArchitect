@@ -97,6 +97,8 @@ export class Trial {
     if (kind === 'flood') this.planLogs();
   }
 
+  /** footfalls so far, for drawing the march */
+  get beats(): number { return this.beatPhase; }
   get beat(): number { return this.level.bandHz; }
   get progress(): number { return Math.min(1, this.clock / this.duration); }
 
@@ -315,7 +317,7 @@ export class Trial {
       if (!this.firstBreak) this.firstBreak = 'ledge';
       for (const s of [m.supports.deckR, m.supports.archR]) { for (let i = 0; i < 6; i++) s.k[i] *= 0.004; s.rest.fill(0); }
       m.frame.invalidate();
-      this.fail();
+      this.fail(this.level.bays);
     }
   }
 
@@ -325,9 +327,10 @@ export class Trial {
     return Math.max(0, d - 0.02 * P.DT);
   }
 
-  private fail(): void {
+  private fail(at: number): void {
     if (this.failed) return;
     this.failed = true;
+    this.planCollapse(at);
     this.events.push({ type: 'fail' });
     this.phase = 'after';
     this.endClock = 0;
@@ -345,7 +348,48 @@ export class Trial {
       this.events.push({ type, slot: p.slot, first: !this.firstBreak });
       this.firstBreak ??= p.slot;
     } else this.events.push({ type, slot: p.slot });
-    if (p.kind === 'slab') this.fail();
+    // a missing slab stops the crossing, and an arch with a hole in it is no arch at all
+    if (p.kind === 'slab' || p.kind === 'arch') this.fail(this.centre(p.slot));
+  }
+
+  private falling: { p: PieceState; at: number; snap: boolean }[] = [];
+  /** Middle of a piece, counted in bays from the left cliff. */
+  private centre(slot: SlotId): number {
+    const [k, a] = slot.split(':');
+    if (k === 'spring') return a.endsWith('L') ? 0 : this.level.bays;
+    return Number(a) + (k === 'slab' || k === 'arch' || k === 'brace' ? 0.5 : 0);
+  }
+  /**
+   * Once the bridge has failed the verdict is in, so the collapse is staged rather than solved: the bays around
+   * the break come down in a ripple and the stubs by the cliffs stay up. That keeps the cause readable and the
+   * rebuild short.
+   */
+  private planCollapse(at: number): void {
+    const n = this.level.bays, up = this.model.pieces.filter((p) => !p.gone), down = new Set<PieceState>();
+    const drop = (p: PieceState | undefined) => { if (p && !p.gone && !down.has(p)) { down.add(p); return true; } return false; };
+    for (const p of up) if (p.kind !== 'spring' && Math.abs(this.centre(p.slot) - at) < 1.8) down.add(p);
+    const alive = (s: SlotId) => { const p = this.model.bySlot.get(s); return p && !p.gone && !down.has(p) ? p : undefined; };
+    const held = (j: number) => alive(`post:${j}`) || alive(`pier:${j}`) || alive(`cable:${j}:L`) || alive(`cable:${j}:R`);
+    for (let again = true; again;) {
+      again = false;
+      // a slab sticking out over nothing cannot stay, except the one resting on the cliff
+      for (let i = 1; i < n - 1; i++) {
+        const s = alive(`slab:${i}`); if (!s) continue;
+        if ((!alive(`slab:${i + 1}`) && !held(i + 1)) || (!alive(`slab:${i - 1}`) && !held(i))) again = drop(s) || again;
+      }
+      // arch blocks hang on only in an unbroken row from their own cliff
+      let l = 0, r = n - 1;
+      while (l < n && alive(`arch:${l}`)) l++;
+      while (r >= 0 && alive(`arch:${r}`)) r--;
+      for (let i = l; i <= r; i++) again = drop(alive(`arch:${i}`)) || again;
+      for (let j = 1; j < n; j++) if (!alive(`arch:${j}`) && !alive(`arch:${j - 1}`)) again = drop(alive(`post:${j}`)) || again;
+      for (const p of up) {
+        const i = this.centre(p.slot) - 0.5;
+        if (p.kind === 'brace' && (!alive(`slab:${i}`) || (this.model.bySlot.has(`arch:${i}`) && !alive(`arch:${i}`)))) again = drop(alive(p.slot)) || again;
+        if (p.kind === 'cable' && !alive(`slab:${i + 0.5}`) && !alive(`slab:${i - 0.5}`)) again = drop(alive(p.slot)) || again;
+      }
+    }
+    this.falling = [...down].map((p) => { const d = Math.abs(this.centre(p.slot) - at); return { p, at: 0.03 + d * 0.07 + (p.kind === 'arch' ? 0.1 : 0), snap: d < 1.2 && p.kind !== 'cable' && p.kind !== 'brace' }; });
   }
 
   /** Pieces no longer tied to a cliff or the river bed fall together. */
@@ -380,17 +424,20 @@ export class Trial {
       if (p.damage > this.worst) this.worst = p.damage;
       if (p.damage >= 1 && !this.opts.unbreakable) { this.take(p, 'break'); snapped = true; }
     }
-    if (snapped) this.dropLoose();
+    if (snapped && !this.failed) this.dropLoose();
   }
 
   step(input: PoleInput[] = []): void {
     if (this.phase === 'done') return;
     this.movePoles(input);
     this.loads();
-    this.model.frame.step();
-    this.judge();
-    if (this.failed) this.dropLoose();
-    this.ledge();
+    if (this.failed) {
+      for (const f of this.falling) if (!f.p.gone && this.endClock >= f.at) this.take(f.p, f.snap ? 'break' : 'fall');
+    } else {
+      this.model.frame.step();
+      this.judge();
+      this.ledge();
+    }
     this.t += P.DT;
     if (this.phase === 'settle') { if (this.t >= SETTLE) this.phase = 'load'; }
     else if (this.phase === 'load') {

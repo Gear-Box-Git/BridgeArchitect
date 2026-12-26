@@ -49,7 +49,8 @@ export function festivalScreen({ act, sound }: MenuCtx): Part {
   });
   let timer = 0, ringing: number[] = [];
   const share = h('div.share', null, shareText, copy);
-  const again = button('btn', 'Build it again', null, () => act.retryGorge()), go = button('btn blue', '', null, () => act.next());
+  let stood = true;
+  const again = button('btn', 'Build it again', null, () => (stood ? act.retryGorge() : act.retryNight())), go = button('btn blue', '', null, () => act.next());
   const el = h('div.scrim.clear', null, h('section.card.sheet.duo.fest', null, top, row, h('dl', null, first.el, missed.el, clay.el, best.el), share, h('footer', null, again, go)));
   return {
     el,
@@ -66,6 +67,7 @@ export function festivalScreen({ act, sound }: MenuCtx): Part {
     },
     update(s: UIState) {
       const v = s.festival; if (!v) return;
+      stood = v.stood; text(label(again), stood ? 'Build it again' : 'Rebuild and try again'); show(again, v.mode !== 'customer');
       flag(top, 'bad', !v.stood);
       text(small, v.gorge); text(title, v.stood ? 'It stood' : 'It fell');
       text(line, v.stood ? (v.lastGorge && v.mode === 'solo' ? 'Every gorge on the river has its bridge.' : 'Everyone crossed at once, and the lanterns are lit.') : `It held for ${plural(Math.floor(v.seconds), 'second')}.`);
