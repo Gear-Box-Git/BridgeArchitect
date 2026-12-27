@@ -1,99 +1,124 @@
-import type { Level, TestKind } from './types.ts';
+import type { Anchor, Level, LookId, Pt, TestKind, Zone } from './types.ts';
 
-const base: Level = {
-  id: '', name: '', rule: '', brief: '',
-  bays: 10, bay: 3, hasFrame: true, hasRiver: true, piers: [3, 7], days: 12, clay: 40, light: 34,
-  stock: { slab: 10, arch: 10, post: 11, cable: 4, brace: 6, spring: 4 },
-  order: ['weight', 'band', 'flood', 'wind', 'frost', 'quake'],
-  cart: 2.6, bandHz: 2, band: 0.9, gale: 0.8, logs: 20, frost: 5e-4, quakeX: 0.009, quakeY: 0.004, quakeZ: 0.01, quakeRoll: 0.006, quakeShake: 0.0006,
-  windBase: 0, ledge: 0, thaw: 0, creep: 0,
+// ---------- sites ----------
+interface Site {
+  span: number; banks?: readonly [number, number];
+  /** depths below each road where the cliff will take a foot */
+  left: number[]; right: number[];
+  /** x of firm river bed */
+  bed?: number[];
+  /** distances back from each edge where a tower or a tie can be fixed to the turf */
+  turfL?: number[]; turfR?: number[];
+  /** the rock stack's own anchors */
+  rock?: Pt[];
+}
+function site(s: Site): Pick<Level, 'span' | 'banks' | 'anchors'> {
+  const h = s.span / 2, [yl, yr] = s.banks ?? [0, 0], anchors: Anchor[] = [];
+  anchors.push({ at: [-h, yl], side: 'L', road: true }, { at: [h, yr], side: 'R', road: true });
+  for (const d of s.left) anchors.push({ at: [-h, yl - d], side: 'L' });
+  for (const d of s.right) anchors.push({ at: [h, yr - d], side: 'R' });
+  for (const d of s.turfL ?? []) anchors.push({ at: [-h - d, yl], side: 'L' });
+  for (const d of s.turfR ?? []) anchors.push({ at: [h + d, yr], side: 'R' });
+  for (const x of s.bed ?? []) anchors.push({ at: [x, -13], side: 'bed' });
+  for (const at of s.rock ?? []) anchors.push({ at, side: 'rock' });
+  return { span: s.span, banks: [yl, yr], anchors };
+}
+const boats = (x0: number, x1: number, y1: number): Zone => ({ x0, x1, y0: -13, y1, kind: 'boats', why: 'The ships need that space' });
+const flags = (h: number, y0: number): Zone => ({ x0: -h - 10, x1: h + 10, y0, y1: 14, kind: 'flags', why: 'That would foul the flag line' });
+
+const base = {
+  look: 'potters' as LookId, hasRiver: true, zones: [], stack: null, stock: {}, clay: 30, light: 20,
+  cart: 4, bandHz: 2.2, band: 1.2, gale: 0.6, logs: 16, flood: 2.6, frost: 5e-4,
+  quakeX: 0.008, quakeY: 0.004, quakeZ: 0.006, quakeRoll: 0.005, quakeShake: 0.0005, windBase: 0, ledge: 0, thaw: 0,
 };
+const TURF = [2, 7];
 
 export const LEVELS: Level[] = [
   {
-    ...base, id: 'potters', name: 'Potters’ Gap',
-    rule: 'A short, calm gap by the kilns.',
-    brief: 'Close the arch from cliff to cliff and stand a post on every joint. Watch the crackle: the brightest piece breaks first.',
-    bays: 8, piers: [3, 5], stock: { slab: 8, arch: 8, post: 9, cable: 4, brace: 6, spring: 4 },
-    order: ['weight', 'flood', 'band', 'wind', 'frost', 'quake'],
-    cart: 4, bandHz: 2.8, band: 1.2, gale: 1.2, frost: 7e-4, quakeX: 0.0095, quakeRoll: 0.0085, quakeShake: 0.0007,
+    ...base, ...site({ span: 16, left: [2, 4, 6], right: [2, 4, 6], bed: [0], turfL: TURF, turfR: TURF }), id: 'potters', name: 'Potters’ Gap',
+    rule: 'Short, calm and open. Build what you like.',
+    brief: 'We want a road over to the kilns. A cheese cart goes across once a week. How it looks is up to you.',
+    tests: ['weight'], cart: 5, clay: 20, light: 11,
   },
   {
-    ...base, id: 'narrows', name: 'Whistling Narrows',
-    rule: 'The wind never stops here.',
-    brief: 'Every test comes with a side wind, so spring feet are always being pushed. Brace the end bays first.',
-    bays: 9, piers: [3, 6], stock: { slab: 9, arch: 9, post: 10, cable: 4, brace: 6, spring: 4 },
-    order: ['wind', 'weight', 'frost', 'band', 'flood', 'quake'],
-    cart: 6.4, bandHz: 2.4, band: 1.2, gale: 0.95, windBase: 0.25, frost: 5.5e-4, quakeX: 0.008, quakeZ: 0.005, quakeRoll: 0.003,
+    ...base, ...site({ span: 24, left: [2, 4, 6, 8], right: [2, 4, 6, 8], bed: [-9, 9], turfL: TURF, turfR: TURF }), id: 'ferry', name: 'Ferry Reach',
+    rule: 'Tall ships pass right under the middle.',
+    brief: 'The channel stays open, masts and all. The band marches over to meet the ferry, so it must not bounce.',
+    zones: [boats(-7, 7, -1)], tests: ['weight', 'band'], cart: 3.5, clay: 34, light: 19,
   },
   {
-    ...base, id: 'ledge', name: 'Weak Ledge',
-    rule: 'The right cliff holds half as much.',
-    brief: 'Hang weight from the left mast with cables. A tall arch also pushes less on the ledge than a low one.',
-    bays: 10, piers: [3, 6], ledge: 235,
-    order: ['band', 'weight', 'quake', 'flood', 'wind', 'frost'],
-    cart: 2.6, bandHz: 2.1, gale: 0.65, frost: 5.6e-4, quakeX: 0.007, quakeRoll: 0.0115,
+    ...base, ...site({ span: 20, banks: [-2, 2], left: [2, 4, 6], right: [2, 4, 6, 8, 10], bed: [-4, 2] }), id: 'steps', name: 'Goat Steps',
+    rule: 'One bank is four metres higher than the other.',
+    brief: 'The goats will not climb steeper than one in three. In spring the river comes up fast and brings the forest with it.',
+    look: 'shelf', tests: ['weight', 'flood'], cart: 4, flood: 4.5, logs: 26, clay: 28, light: 16,
   },
   {
-    ...base, id: 'icehouse', name: 'Icehouse Ford',
-    rule: 'It freezes and thaws every day.',
-    brief: 'The whole bridge shrinks and stretches in every test. Spring feet let it move, but they bounce with the band and slip in a gale.',
-    bays: 9, piers: [3, 6], thaw: 0.12, stock: { slab: 9, arch: 9, post: 10, cable: 4, brace: 6, spring: 4 },
-    order: ['frost', 'band', 'weight', 'quake', 'wind', 'flood'],
-    cart: 4, bandHz: 2, band: 1.3, gale: 0.68, frost: 8e-4, quakeX: 0.0077, quakeRoll: 0.0105,
+    ...base, ...site({ span: 18, left: [2, 5, 8], right: [2, 5, 8] }), id: 'narrows', name: 'Whistling Narrows',
+    rule: 'The wind never stops, and sometimes it means it.',
+    brief: 'The last three bridges stood up to the cart and then blew over sideways. Do not make it four.',
+    look: 'narrows', tests: ['wind', 'weight'], windBase: 0.3, gale: 2.2, clay: 26, light: 14,
   },
   {
-    ...base, id: 'shelf', name: 'Rumble Shelf',
-    rule: 'The right cliff creeps away a little each day.',
-    brief: 'The gap is wider every morning, so a firm bridge starts each test already stretched. Take the gale early if you can.',
-    bays: 10, piers: [4, 6], creep: 0.0003,
-    order: ['quake', 'wind', 'weight', 'frost', 'flood', 'band'],
-    cart: 3.2, bandHz: 1.8, band: 1.1, gale: 0.5, frost: 5e-4, quakeX: 0.0055, quakeRoll: 0.0125, quakeShake: 0.0005,
+    ...base, ...site({ span: 20, left: [2, 4, 6, 8], right: [1], turfL: [2, 7] }), id: 'ledge', name: 'Weak Ledge',
+    rule: 'The right cliff is crumbling and can hold very little.',
+    brief: 'The surveyor will sign for the left cliff. The right one, with a finger to the wind, is good for a hundred kilonewtons.',
+    look: 'ledge', ledge: 100, tests: ['weight', 'quake'], cart: 3, clay: 28, light: 17,
   },
   {
-    ...base, id: 'drop', name: 'The Long Drop',
-    rule: 'No river, no arch: only what the masts can carry.',
-    brief: 'Share the cables between both masts and leave no long gap between them. Thick slabs stand up to the wind.',
-    bays: 13, piers: [], hasFrame: false, hasRiver: false, stock: { slab: 13, arch: 0, post: 0, cable: 10, brace: 8, spring: 2 },
-    order: ['weight', 'frost', 'wind', 'band', 'quake', 'flood'],
-    cart: 1.6, bandHz: 2, band: 0.8, gale: 0.3, logs: 7.5, frost: 3.5e-4, quakeX: 0.005, quakeShake: 0.0004,
+    ...base, ...site({ span: 22, left: [2, 4, 6, 8], right: [2, 4, 6, 8], bed: [-4, 4] }), id: 'icehouse', name: 'Icehouse Ford',
+    rule: 'Everything shrinks in the cold, and it is always cold.',
+    brief: 'We send ice down the valley by the cartload, on the coldest mornings of the year. Heavy cart, hard frost.',
+    look: 'icehouse', tests: ['frost', 'weight'], thaw: 0.2, frost: 9e-4, cart: 5, clay: 40, light: 27,
+  },
+  {
+    ...base, ...site({ span: 20, left: [2, 4, 6, 8], right: [2, 4, 6, 8], turfL: TURF }), id: 'shelf', name: 'Rumble Shelf',
+    rule: 'The right cliff shifts when the mountain stretches.',
+    brief: 'It moves a thumb’s width and it does not ask first. The band still wants to march on Saturdays.',
+    look: 'shelf', tests: ['quake', 'band'], quakeX: 0.014, quakeRoll: 0.012, quakeShake: 0.0008, bandHz: 2, clay: 34, light: 17,
+  },
+  {
+    ...base, ...site({ span: 24, left: [2, 4], right: [2, 4], bed: [-4, 4] }), id: 'bunting', name: 'Bunting Street',
+    rule: 'Flags overhead, floodwater underneath.',
+    brief: 'The flag line has hung there for two hundred years and it stays. So does the river, most of the time.',
+    zones: [flags(12, 1)], tests: ['weight', 'flood', 'band'], flood: 5.5, logs: 34, cart: 3, clay: 34, light: 20,
+  },
+  {
+    ...base, ...site({ span: 32, left: [2, 4, 6], right: [2, 4, 6], rock: [[3, -4], [5, -4], [7, -4]], turfL: TURF, turfR: TURF }), id: 'needle', name: 'The Needle',
+    rule: 'A lone rock stands in the gap, but not in the middle.',
+    brief: 'Too wide to jump in one go, and the rock is where it is. The wind comes round it from both sides.',
+    look: 'narrows', stack: { x: 5, half: 2, top: -4 }, tests: ['weight', 'wind', 'band'], gale: 0.6, clay: 40, light: 27,
+  },
+  {
+    ...base, ...site({ span: 36, left: [2], right: [2], turfL: [1, 8], turfR: [1, 8] }), id: 'drop', name: 'The Long Drop',
+    rule: 'Thirty-six metres of nothing.',
+    brief: 'No river, no bottom that anyone has found. The kilns can spare eight blocks. Bring rope.',
+    look: 'drop', hasRiver: false, stock: { arch: 8 }, tests: ['weight', 'wind', 'frost'], cart: 2.5, gale: 0.28, frost: 4e-4, band: 0.8, clay: 44, light: 31,
   },
 ];
-export const levelById = (id: string): Level => LEVELS.find((l) => l.id === id)!;
+export const levelById = (id: string): Level | undefined => LEVELS.find((l) => l.id === id);
+export type { TestKind };
 
-// ---------- the daily gorge ----------
-type Mood = 'calm' | 'windy' | 'frosty';
-const MOODS: Record<Mood, { name: string; rule: string; brief: string; set: Partial<Level> }> = {
-  calm: { name: 'Today’s Gap', rule: 'Two tests, then the festival.', brief: 'A firm, braced bridge and a springy one answer different tests. Rebuild between them.', set: {} },
-  windy: { name: 'Today’s Draughty Gap', rule: 'A light side wind blows all day.', brief: 'The wind never quite stops, so keep the end bays braced for the festival.', set: { windBase: 0.08 } },
-  frosty: { name: 'Today’s Chilly Gap', rule: 'It freezes and thaws a little in every test.', brief: 'Firm bridges start each test a little stretched. Spring feet help until the band arrives.', set: { thaw: 0.12 } },
-};
-/** Loads by length; every mix below is replayed with its worked answers in tests/proof.test.ts. */
-const SIZES: Record<number, Partial<Level>> = {
-  7: { piers: [3, 5], cart: 6, bandHz: 2.8, gale: 1.3, frost: 7e-4, quakeX: 0.011 },
-  8: { piers: [3, 5], cart: 5, bandHz: 2.8, gale: 1.1, frost: 6.5e-4, quakeX: 0.011 },
-  9: { piers: [3, 6], cart: 4, bandHz: 2.4, gale: 0.9, frost: 6e-4, quakeX: 0.009 },
-};
-/** One test for firm feet and one for soft ones, so the day asks for a rebuild. */
-const PAIRS: TestKind[][] = [['wind', 'frost'], ['band', 'frost'], ['weight', 'frost'], ['wind', 'quake'], ['band', 'quake'], ['weight', 'quake']].flatMap(([a, b]) => [[a, b], [b, a]] as TestKind[][]);
-
-export function dailyVariants(): Level[] {
-  const out: Level[] = [];
-  for (const n of [7, 8, 9]) for (const mood of Object.keys(MOODS) as Mood[]) for (const order of PAIRS) {
-    const m = MOODS[mood];
-    out.push({
-      ...base, id: `daily-${out.length}`, name: m.name, rule: m.rule, brief: m.brief,
-      bays: n, days: 3, order, clay: n * 4, light: [25, 28, 32][n - 7],
-      stock: { slab: n, arch: n, post: n + 1, cable: 4, brace: 4, spring: 4 }, ...SIZES[n], ...m.set,
-    });
-  }
-  return out;
+// ---------- the daily gap ----------
+const SPANS = [12, 14, 16, 18];
+const TWISTS: { rule: string; brief: string; make: (h: number) => Partial<Level> }[] = [
+  { rule: 'Ships pass under the middle.', brief: 'Keep the channel clear, masts and all.', make: () => ({ zones: [boats(-4, 4, -1)] }) },
+  { rule: 'A flag line hangs just above the road.', brief: 'Nothing goes higher than the railings.', make: (h) => ({ zones: [flags(h, 1)] }) },
+  { rule: 'The wind never drops.', brief: 'It blows from the side, all day.', make: () => ({ windBase: 0.3, gale: 1.1, look: 'narrows' }) },
+  { rule: 'The kiln is out of arch blocks.', brief: 'Everything else is in stock.', make: () => ({ stock: { arch: 0 } }) },
+  { rule: 'The right cliff is crumbling.', brief: 'It is good for a hundred kilonewtons and no more.', make: () => ({ ledge: 100, look: 'ledge' }) },
+];
+const SECOND: TestKind[] = ['band', 'wind', 'flood', 'frost', 'quake'];
+export const DAILY_COUNT = SPANS.length * TWISTS.length * SECOND.length;
+/** One of the hundred daily gaps. Every one of them is proven beatable in the tests. */
+export function dailyVariant(n: number): Level {
+  const span = SPANS[n % SPANS.length], twist = TWISTS[Math.floor(n / SPANS.length) % TWISTS.length], second = SECOND[Math.floor(n / (SPANS.length * TWISTS.length)) % SECOND.length];
+  return {
+    ...base, ...site({ span, left: [2, 4, 6], right: [2, 4, 6], bed: [0], turfL: TURF, turfR: TURF }), id: 'daily', name: 'Daily gap', rule: twist.rule, brief: twist.brief,
+    tests: ['weight', second], cart: 3, clay: 14 + span * 0.7, light: 2.5 + span * 0.72, gale: 0.8, ...twist.make(span / 2),
+  };
 }
-/** The same short gorge for everyone on a given date (any text works as the seed). */
-export function dailyLevel(dateString: string): Level {
-  let h = 2166136261;
-  for (const c of dateString) h = Math.imul(h ^ c.codePointAt(0)!, 16777619);
-  h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d); h ^= h >>> 12;
-  const all = dailyVariants();
-  return { ...all[(h >>> 0) % all.length], id: `daily-${dateString}` };
+/** The same gap for everyone on the same date, and no repeats for a hundred days. */
+export function dailyLevel(date: string): Level {
+  const day = Math.floor(Date.parse(`${date}T00:00:00Z`) / 86400000);
+  return dailyVariant((((day * 37 + 11) % DAILY_COUNT) + DAILY_COUNT) % DAILY_COUNT);
 }

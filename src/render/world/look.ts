@@ -24,7 +24,7 @@ const base: Look = {
   minFrost: 0, bend: 0,
 };
 export const lookFor = (level: Level): Look => {
-  switch (level.id) {
+  switch (level.look) {
     case 'narrows': return {
       ...base, id: 'narrows', grass: '#b4dc83', bend: 0.75,
       left: ['#a2cf7c', '#2f8a80', '#69b59c', '#2f8577', '#5da88e', '#267468', '#2d8370'],

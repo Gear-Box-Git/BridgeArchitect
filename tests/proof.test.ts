@@ -1,73 +1,55 @@
 /**
- * Replays the stored answers with the real rules: pieces snap, nobody holds a pole.
+ * Tests the worked bridges with the real rules: pieces snap, nobody holds a pole.
  * See docs/BALANCE.md for what this does and does not prove.
  */
 import { describe, expect, it } from 'vitest';
-import { LEVELS, dailyVariants } from '../src/sim/levels.ts';
-import { NEAREST, dailySolutions, solutionsFor, type Solution } from '../src/sim/solutions.ts';
-import { allSlots, clay, countKind, slotProblem } from '../src/sim/bridge.ts';
+import { ANSWERS, dailyAnswers } from '../src/sim/answers.ts';
+import { designProblem, notReady } from '../src/sim/board.ts';
+import { clay } from '../src/sim/bridge.ts';
+import { DAILY_COUNT, dailyVariant, LEVELS } from '../src/sim/levels.ts';
+import { parse } from '../src/sim/notation.ts';
 import { runTrial } from '../src/sim/trial.ts';
-import { PIECES, TESTS, type Design, type Level, type TestKind, type TrialKind } from '../src/sim/types.ts';
+import { type Design, type Level, type TrialKind } from '../src/sim/types.ts';
 
-function checkLegal(l: Level, d: Design): void {
-  const slots = new Set(allSlots(l)), used = d.pieces.map((p) => p.slot);
-  expect(new Set(used).size).toBe(used.length);
-  for (const s of used) {
-    expect(slots.has(s), s).toBe(true);
-    expect(slotProblem(l, { ...d, pieces: d.pieces.filter((p) => p.slot !== s) }, s)).toBeNull();
-  }
-  for (const k of PIECES) expect(countKind(d, k), k).toBeLessThanOrEqual(l.stock[k]);
-  expect(clay(d)).toBeLessThanOrEqual(l.clay);
-  for (let i = 0; i < l.bays; i++) expect(used).toContain(`slab:${i}`);
-}
-const kindOf = (s: Solution): TrialKind => (s.test === 'light' ? 'festival' : s.test);
-function checkStands(l: Level, s: Solution, day: number): void {
-  const v = runTrial(l, s.design, kindOf(s), { day });
-  expect(v.passed, `${l.id} ${s.test} on day ${day}, first to go ${v.first}`).toBe(true);
-  expect(v.broken).toEqual([]);
-  expect(v.usedPole).toBe(false);
-  expect(0.6 * v.peak + 0.4 * v.worst!, `${l.id} ${s.test} margin`).toBeLessThanOrEqual(0.9);
-}
-/** A test this design fails, on the day it would come if nothing had failed before. */
-function firstFailure(l: Level, d: Design): TestKind | null {
-  const likely: TestKind[] = ['frost', 'wind', 'weight', 'flood', 'quake', 'band'];
-  return likely.find((k) => !runTrial(l, d, k, { day: l.order.indexOf(k) + 1 }).passed) ?? null;
+const all = (l: Level): TrialKind[] => [...l.tests, 'festival'];
+const stands = (l: Level, d: Design) => all(l).every((k) => runTrial(l, d, k).passed);
+/** Slabs from edge to edge and nothing else: what someone who ignores the gap would draw. */
+function plainRoad(l: Level): Design {
+  const [y0, y1] = l.banks, h = l.span / 2, xs = [-h]; while (xs[xs.length - 1] < h) xs.push(Math.min(h, xs[xs.length - 1] + (y0 === y1 ? 4 : 3)));
+  return parse(l, `slab ${xs.map((x) => `${x},${Math.round(y0 + ((y1 - y0) * (x + h)) / l.span)}`).join(' ')}`);
 }
 
 for (const l of LEVELS) describe(l.name, () => {
-  const answers = solutionsFor(l.id);
-  it('has a legal answer to everything', () => {
-    expect(answers.map((s) => s.test).sort()).toEqual([...TESTS, 'festival', 'light'].sort());
-    for (const s of answers) { checkLegal(l, s.design); expect(s.why.length).toBeGreaterThan(20); }
-    expect(clay(answers.find((s) => s.test === 'light')!.design)).toBeLessThan(l.light);
-    expect([...l.order].sort()).toEqual([...TESTS].sort());
-  });
-  it('every answer stands hands-off, on its own day and on the last one', () => {
-    for (const s of answers) {
-      const own = kindOf(s) === 'festival' ? l.days : l.order.indexOf(s.test as TestKind) + 1;
-      // the day only matters where the cliff creeps
-      for (const day of l.creep ? new Set([own, l.days]) : [own]) checkStands(l, s, day);
+  const mine = ANSWERS.filter((a) => a.gorge === l.id).map((a) => ({ name: a.name, d: parse(l, a.text) }));
+  it('has at least two different bridges that pass everything, hands off', () => {
+    expect(mine.length).toBeGreaterThanOrEqual(2);
+    for (const { name, d } of mine) {
+      expect(notReady(l, d), name).toBeNull(); expect(designProblem(l, d), name).toBeNull();
+      for (const k of all(l)) { const v = runTrial(l, d, k); expect(v.passed, `${name} in ${k}, first to go ${v.first?.id}`).toBe(true); expect(v.usedPole).toBe(false); }
     }
   });
-  it('no stored answer passes all six tests, nor does the nearest miss the search found', () => {
-    for (const s of answers) expect(firstFailure(l, s.design), s.test).not.toBeNull();
-    const miss = NEAREST[l.id];
-    checkLegal(l, miss.design);
-    expect(firstFailure(l, miss.design)).not.toBeNull();
+  it('has one of them under the light mark', () => { expect(Math.min(...mine.map((x) => clay(x.d)))).toBeLessThan(l.light); });
+  it('is not solved by a plain road', () => { expect(stands(l, plainRoad(l))).toBe(false); });
+  it('says what it needs without saying how', () => { expect(l.brief + l.rule).not.toMatch(/\b(arch(es)?|cables?|braces?|posts?|spring f(oo|ee)t)\b/i); });
+});
+
+describe('the ten gaps ask for different bridges', () => {
+  it('no stock scheme works on even half of them', () => {
+    const wins = Array.from({ length: dailyAnswers(LEVELS[0]).length }, (_, i) => LEVELS.filter((l) => { try { const d = parse(l, dailyAnswers(l)[i]); return !notReady(l, d) && stands(l, d); } catch { return false; } }).length);
+    expect(Math.max(...wins)).toBeLessThanOrEqual(4);
+  });
+  it('every gap differs from every other in more than its name', () => {
+    const facts = LEVELS.map((l) => JSON.stringify([l.span, l.banks, l.anchors, l.zones, l.stack, l.stock, l.tests, l.ledge, l.thaw, l.windBase]));
+    expect(new Set(facts).size).toBe(LEVELS.length);
   });
 });
 
-describe('daily gorges', () => {
-  it('every possible day can be won with the worked answers', () => {
-    const done = new Set<string>();
-    for (const l of dailyVariants()) for (const s of dailySolutions(l)) {
-      checkLegal(l, s.design);
-      if (s.test === 'light') expect(clay(s.design)).toBeLessThan(l.light);
-      const key = `${l.bays} ${l.rule} ${kindOf(s)}`;
-      if (done.has(key)) continue;
-      done.add(key);
-      checkStands(l, s, 3);
+describe('daily gaps', () => {
+  for (let part = 0; part < 5; part++) it(`every one can be won, under the light mark (${part + 1} of 5)`, () => {
+    for (let n = part; n < DAILY_COUNT; n += 5) {
+      const l = dailyVariant(n);
+      const won = dailyAnswers(l).some((t) => { try { const d = parse(l, t); return !notReady(l, d) && clay(d) < l.light && stands(l, d); } catch { return false; } });
+      expect(won, `variant ${n}: ${l.span} m, ${l.rule}, ${l.tests}`).toBe(true);
     }
-    expect(done.size).toBe(54);
   });
 });

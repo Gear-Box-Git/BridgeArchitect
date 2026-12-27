@@ -3,7 +3,7 @@
  * nothing about drawing, sound or the page. main.ts wires these interfaces together.
  */
 import type * as THREE from 'three';
-import type { Design, FrameShape, Level, PieceKind, SlotId, TestKind, TrialKind } from './sim/types.ts';
+import type { Level, PieceKind, TestKind, TrialKind } from './sim/types.ts';
 
 // ---------------------------------------------------------------- world (src/render/world.ts)
 export interface WorldState {
@@ -105,60 +105,68 @@ export interface Settings {
   master: number; music: number; effects: number;
   quality: Quality; shake: boolean; captions: boolean; bigText: boolean;
 }
-export interface GorgeCard { id: string; name: string; rule: string; unlocked: boolean; stamps: Stamps; lightest: number | null }
-export interface TrayItem { kind: PieceKind; left: number; total: number; why: string }
+export interface GorgeCard { id: string; name: string; rule: string; span: number; tests: TestKind[]; stamps: Stamps; lightest: number | null }
+export interface TrayItem { kind: PieceKind; /** null = as many as you like */ left: number | null; spec: string }
+export type Tool = 'draw' | 'move' | 'erase' | 'thick';
+/** Which strains the bridge on the board is wearing: at rest, or the worst moment of a test it has been through. */
+export type Lens = 'rest' | TrialKind;
 
 export interface BuildView {
-  gorge: string; day: number; days: number;
-  title: 'Build' | 'Rebuild';
-  tomorrow: TrialKind; tomorrowName: string; tomorrowHint: string;
-  passed: TestKind[]; waiting: TestKind[];
+  gorge: string; brief: string;
+  /** what the finished bridge has to pass, and how this exact bridge has done so far */
+  tests: { kind: TestKind; load: string; state: 'new' | 'passed' | 'failed' }[];
   clay: number; clayMax: number; light: number;
   tray: TrayItem[];
-  selected: PieceKind | null;
-  tool: 'place' | 'remove' | 'thick';
-  hasFrame: boolean; shape: FrameShape;
-  /** band versus sway, shown when the band is due or when the player asks */
-  sway: { hz: number; beat: number; closeness: number; verdict: string } | null;
-  /** null when ready; otherwise what is missing */
+  selected: PieceKind; tool: Tool; mirror: boolean; canMirror: boolean;
+  sheet: number; sheets: boolean[];
+  lens: Lens; lenses: Lens[];
+  /** pieces working hardest under the chosen lens */
+  worst: { name: string; how: string; use: number }[];
+  sway: number | null;
+  /** null when a test can be run; otherwise what is missing */
   notReady: string | null;
-  /** advice from yesterday's failure */
-  advice: string | null;
-  missing: number;           // pieces that broke yesterday and can be put back in one go
+  /** all tests passed by this very bridge, so the festival can be held */
+  canOpen: boolean;
+  runs: number; runsLeft: number | null;
   canUndo: boolean; canRedo: boolean;
-  tutorial: string | null;
-  /** hovered slot tip */
+  /** a line is being pulled out, so cards should get out of the way */
+  drawing: boolean;
+  hint: string | null;
   tip: { text: string; x: number; y: number; bad: boolean } | null;
-  player: 0 | 1 | null;      // whose turn, in two-player modes
-  goLabel: string | null;    // replaces the big button's words, for handing over in two-player modes
-  canHandBack: boolean;      // two banks: player two may return the bridge to player one
+  player: 0 | 1 | null;
+  /** two banks, first builder: hand over instead of testing */
+  handOver: string | null;
+  canHandBack: boolean;
+  /** bad customer: stop testing and be judged on what stands */
+  canSubmit: boolean;
 }
 export interface TestView {
-  day: number; days: number; kind: TrialKind; name: string; status: string;
-  clay: number; clayMax: number;
+  kind: TrialKind; name: string; gorge: string; status: string;
   progress: number;          // 0..1
   /** seconds left, festival only */
   holdFor: number | null;
-  band: { band: number; sway: number; verdict: string } | null;
+  band: { band: number; sway: number } | null;
+  /** the crumbling cliff: share of what it can hold */
+  ledge: { now: number; max: number } | null;
   canShout: boolean;
-  /** label pinned to the held piece, screen pixels */
   holding: { text: string; x: number; y: number }[];
   worst: { name: string; use: number } | null;
   fast: boolean; paused: boolean;
   poles: 1 | 2;
-  tutorial: string | null;
-  failed: { first: string; why: string } | null;
+  hint: string | null;
+  failed: { first: string; how: string } | null;
 }
 export interface ResultView {
-  day: number; days: number; kind: TestKind; name: string; passed: boolean;
-  first: string | null; why: string | null; fix: string | null;
-  peak: { name: string; use: number } | null;
-  brokenCount: number; usedPole: boolean; next: string; daysLeft: number;
+  kind: TestKind; name: string; gorge: string; passed: boolean;
+  /** what the instruments say: where, how and when. Never what to do about it */
+  first: { name: string; how: string; at: string } | null;
+  table: { name: string; how: string; use: number }[];
+  usedPole: boolean; left: string[]; canOpen: boolean; runsLeft: number | null;
 }
 export interface FestivalView {
   gorge: string; stood: boolean; stamps: Stamps; clay: number; light: number;
-  seconds: number; first: string | null; why: string | null; unpassed: string[];
-  lastGorge: boolean; mode: Mode; best: number | null; share: string | null;
+  seconds: number; first: string | null; how: string | null; runs: number;
+  allDone: boolean; mode: Mode; best: number | null; share: string | null;
 }
 export interface UIState {
   screen: Screen; mode: Mode; settings: Settings;
@@ -167,8 +175,8 @@ export interface UIState {
   dailyLabel: string; dailyBest: number | null;
   build: BuildView | null; test: TestView | null; result: ResultView | null; festival: FestivalView | null;
   handover: { title: string; text: string; button: string; player: 0 | 1 } | null;
-  order: { gorge: string; picker: 0 | 1; order: TestKind[] } | null;
-  customer: { title: string; lines: { name: string; passed: number; festival: boolean; clay: number }[] } | null;
+  order: { gorge: string; picker: 0 | 1; chosen: TestKind[]; need: number } | null;
+  customer: { title: string; lines: { name: string; passed: number; of: number; festival: boolean; clay: number }[] } | null;
   toast: string | null;
 }
 export interface UIActions {
@@ -177,22 +185,23 @@ export interface UIActions {
   startDaily(): void;
   resume(): void;
   setSettings(s: Partial<Settings>): void;
-  select(kind: PieceKind | null): void;
-  tool(t: BuildView['tool']): void;
-  setShape(s: FrameShape): void;
+  select(kind: PieceKind): void;
+  tool(t: Tool): void;
+  toggleMirror(): void;
+  sheet(n: number): void;
+  lens(l: Lens): void;
   undo(): void; redo(): void;
-  putBack(): void;           // replace everything that broke yesterday
   clearAll(): void;
-  startTest(): void;         // take the frame away
-  startFestival(): void;     // straight to the festival, for automated play
-  handBack(): void;          // two banks: back to the left bank
+  test(kind: TestKind): void;
+  openBridge(): void;        // the festival, once every test is passed
+  submit(): void;
+  handOver(): void; handBack(): void;
   shout(): void;
   toggleFast(): void; togglePause(): void;
   next(): void;              // leave a result, festival or handover screen
-  retryGorge(): void;
-  retryNight(): void;        // rebuild the fallen bridge and hold the festival again
+  again(): void;             // run the same test, or the same match, once more
   quitToMap(): void;
-  setOrder(o: TestKind[]): void; confirmOrder(): void;
+  toggleOrder(k: TestKind): void; confirmOrder(): void;
   resetProgress(): void;
   quitApp(): void;
   copy(text: string): Promise<boolean>;

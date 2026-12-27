@@ -1,4 +1,4 @@
-import type { FrameShape, PieceKind, TrialKind } from '../sim/types.ts';
+import type { PieceKind, TrialKind } from '../sim/types.ts';
 
 const s = (w: number, ht: number, body: string, sw = 5) =>
   `<svg viewBox="0 0 ${w} ${ht}" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" focusable="false">${body}</svg>`;
@@ -22,14 +22,12 @@ export const TEST_ICON: Record<TrialKind, string> = {
   festival: s(48, 48, '<path d="M16 12h16M16 38h16M24 5v7M24 38v6"/><path d="M16 12c-9 8-9 18 0 26M32 12c9 8 9 18 0 26M24 12v26"/>', 4),
 };
 
-export const SHAPE_ICON: Record<FrameShape, string> = {
-  low: s(48, 32, '<path d="M4 27c8-16 32-16 40 0"/>', 4.5),
-  tall: s(48, 32, '<path d="M7 28C9-4 39-4 41 28"/>', 4.5),
-};
-
 export const ICON = {
-  place: s(24, 24, '<path d="M12 4v16M4 12h16"/>', 3),
-  remove: s(24, 24, '<path d="M5 7h14M9.500 7V4h5v3M7 7l1 13h8l1-13"/>', 2.6),
+  draw: s(24, 24, '<path d="M4 20l1.200-4.800L16.500 4 20 7.500 8.800 18.800z"/>', 2.6),
+  move: s(24, 24, '<circle cx="12" cy="12" r="3"/><path d="M12 2.500v3.500M12 18v3.500M2.500 12H6M18 12h3.500"/>', 2.6),
+  mirror: s(24, 24, '<path d="M12 3v18" stroke-dasharray="3 4"/><path d="M8 7L3 17h5zM16 7l5 10h-5z"/>', 2.4),
+  cross: s(24, 24, '<path d="M6 6l12 12M18 6L6 18"/>', 4),
+  erase: s(24, 24, '<path d="M5 7h14M9.500 7V4h5v3M7 7l1 13h8l1-13"/>', 2.6),
   thick: s(24, 24, '<path d="M4 6h16" stroke-width="2.200"/><path d="M5.500 15.500h13" stroke-width="8"/>', 3),
   undo: s(24, 24, '<path d="M9 5L4 10l5 5M4 10h10a5 5 0 0 1 0 10h-3"/>', 2.8),
   redo: s(24, 24, '<path d="M15 5l5 5-5 5M20 10H10a5 5 0 0 0 0 10h3"/>', 2.8),
@@ -38,10 +36,6 @@ export const ICON = {
   play: s(24, 24, '<path d="M8 5.500v13l10-6.500z"/>', 3),
   fast: s(24, 24, '<path d="M4 6v12l8-6zM13 6v12l8-6z"/>', 2.6),
   back: s(24, 24, '<path d="M14.500 5l-7 7 7 7"/>', 3.2),
-  up: s(24, 24, '<path d="M5 15l7-7 7 7"/>', 3.2),
-  down: s(24, 24, '<path d="M5 9l7 7 7-7"/>', 3.2),
-  grip: s(24, 24, '<path d="M6 9h12M6 15h12"/>', 3),
-  lock: s(24, 24, '<rect x="5" y="11" width="14" height="9" rx="2.500"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', 2.8),
   check: s(24, 24, '<path d="M5 12.500l5 5L19.500 7"/>', 4),
   shout: s(24, 24, '<path d="M4 10v4h4l7 4.500v-13L8 10zM19 9.500c1 1.500 1 3.500 0 5"/>', 2.6),
   solo: s(48, 48, '<path d="M4 20h40M9 20v18M39 20v18M9 38c4-17 26-17 30 0"/>', 4),
@@ -65,17 +59,6 @@ export const MARK = {
     '<path d="M50 5c14 7 27 9 39 9 3 38-9 66-39 82C20 80 8 52 11 14c12 0 25-2 39-9z" stroke-width="5" stroke-dasharray="104 5 150 5"/><path d="M50 14c11 5 21 7 31 7 1 30-9 52-31 65-22-13-32-35-31-65 10 0 20-2 31-7z" stroke-width="1.800"/>',
     '<path d="M38 52V34c0-5 7-5 7 0v-5c0-5 7-5 7 0v3c0-5 7-5 7 0v6c0-4 6-4 6 0v16c0 12-6 18-14 18-7 0-11-4-14-10l-7-12c-2-4 3-7 6-3z" stroke-width="4"/><path d="M45 34v13M52 32v15M59 38v9" stroke-width="3"/>'),
 };
-
-/** Four looks of the same block, from clean glaze to broken. */
-const block = (cracks: string, sw: number, body = '<rect x="4" y="4" width="112" height="68" rx="9" fill="#f7f4ea" stroke="#c9c9d6" stroke-width="2"/>') =>
-  `<svg viewBox="0 0 120 76" fill="none" focusable="false">${body}<path d="M22 61h76" stroke="#1d3fb4" stroke-width="5" stroke-linecap="round"/><path d="${cracks}" stroke="#1d3fb4" stroke-width="${sw}" stroke-linejoin="round"/></svg>`;
-export const CRACKLE = [
-  block('', 0),
-  block('M44 5l5 14-9 13 7 17M49 19l19 5 12-10 3-9M68 24l3 16 18 8M71 40L47 49', 1.8),
-  block('M5 24l16 4 9-12-2-12M21 28l3 17-19 8M24 45l16 6 9-13-19-22M49 38l-3-19 15-14M46 19l-16-3M49 38l19 5 5-19-12-19M73 24l19 1 6-20M92 25l5 16 19-6M97 41l-15 11-14-9M40 51l4 21M82 52l3 20M82 52l-18 8-4 12M97 41l8 14 11 3', 3.4),
-  block('M10 20l14 8 10-10M24 28l2 20M80 50l14-9 14 4M94 41l-4-19', 3.4,
-    '<path d="M12 6h38l-7 18 9 15-12 32H12a8 8 0 0 1-8-8V14a8 8 0 0 1 8-8zM66 10l44-4c4 0 6 4 6 8l-3 50c0 5-4 8-8 8H62l10-24-11-18z" fill="#f7f4ea" stroke="#c9c9d6" stroke-width="2"/>'),
-];
 
 export const MOUSE = (which: 'left' | 'right' | 'wheel' | 'drag') => s(48, 48,
   `<rect x="13" y="5" width="22" height="38" rx="11"/><path d="M13 20h22M24 5v15"/>${
