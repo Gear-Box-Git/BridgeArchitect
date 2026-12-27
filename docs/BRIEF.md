@@ -6,7 +6,7 @@ sky #8fd0d2 to #dff1ea, hills #c9e6d8, terracotta #e2603a, cream walls #f3e3ac, 
 Type: headings Caprasimo, text Figtree. Rounded toy-like shapes, matte clay with soft highlights, soft shadows.
 
 Units are metres. x runs along the bridge, y up, z towards the viewer. Deck top is about y = 0.15, bridge half width 1.35.
-A gorge spans `level.bays * level.bay` metres, centred on x = 0. Normal water is y = -10.5 and the river bed y = -13.
+A gap spans `level.span` metres, centred on x = 0. Normal water is y = -10.5 and the river bed y = -13.
 The river flows from a waterfall far behind the bridge (negative z) towards the camera. The camera sits at about (0, 1, 27) looking at (0, -3.5, 0), fov 45.
 
 Code rules: TypeScript strict, no `any`, no new dependencies, three.js r188, import with `.ts` extensions, plain functions, comments only where they explain why.

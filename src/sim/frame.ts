@@ -29,6 +29,8 @@ export interface Beam {
   fef: Float64Array;
   /** simple-beam sagging moment at mid span from loads inside the span */
   m0: number;
+  /** the same for loads from the side */
+  m0y: number;
   /** recovered local end forces */
   f: Float64Array;
   mass: number;
@@ -46,6 +48,8 @@ export interface Bar {
   tensionOnly: boolean;
   active: boolean;
   N: number;
+  /** the pull its sideways stiffness was last worked out for: a taut rope resists being plucked, a slack one does not */
+  taut: number;
 }
 
 export interface Spring {
@@ -136,7 +140,7 @@ export class Frame {
     return {
       type: 'beam', a, b, sec, L, R: [...x, ...y, ...z],
       k: { ea: sec.E * sec.A / L, gj: sec.G * sec.J / L, z: sec.E * sec.Iz, y: sec.E * sec.Iy },
-      free: 0, free0: 0, fef: new Float64Array(12), m0: 0, f: new Float64Array(12), mass: 0,
+      free: 0, free0: 0, fef: new Float64Array(12), m0: 0, m0y: 0, f: new Float64Array(12), mass: 0,
     };
   }
 
@@ -148,7 +152,7 @@ export class Frame {
     const cr = (r: Vec3): Vec3 => [r[1] * n[2] - r[2] * n[1], r[2] * n[0] - r[0] * n[2], r[0] * n[1] - r[1] * n[0]];
     const ca = cr(ra), cb = cr(rb);
     const B = new Float64Array([-n[0], -n[1], -n[2], -ca[0], -ca[1], -ca[2], n[0], n[1], n[2], cb[0], cb[1], cb[2]]);
-    return { type: 'bar', a, b, ra, rb, EA, L, B, free: 0, free0: 0, tensionOnly, active: true, N: 0 };
+    return { type: 'bar', a, b, ra, rb, EA, L, B, free: 0, free0: 0, tensionOnly, active: true, N: 0, taut: 0 };
   }
 
   static spring(a: number, k: number[]): Spring {
@@ -223,6 +227,16 @@ export class Frame {
           for (let j = 0; j < 12; j++) {
             const gj = j < 6 ? (ea < 0 ? -1 : ea + j) : (eb < 0 ? -1 : eb + j - 6);
             if (gj >= 0) this.add(K, gi, gj, c * e.B[i] * e.B[j]);
+          }
+        }
+        if (e.tensionOnly) {
+          e.taut = e.N;
+          const g = e.taut / e.L;
+          for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+            const v = g * ((i === j ? 1 : 0) - e.B[i] * e.B[j]);
+            if (ea >= 0) this.add(K, ea + i, ea + j, v);
+            if (eb >= 0) this.add(K, eb + i, eb + j, v);
+            if (ea >= 0 && eb >= 0) { this.add(K, ea + i, eb + j, -v); this.add(K, eb + i, ea + j, -v); }
           }
         }
       } else if (e.active) {
@@ -300,7 +314,7 @@ export class Frame {
 
   clearLoads(): void {
     this.F.fill(0);
-    for (const e of this.elements) if (e.type === 'beam') { e.fef.fill(0); e.m0 = 0; }
+    for (const e of this.elements) if (e.type === 'beam') { e.fef.fill(0); e.m0 = 0; e.m0y = 0; }
   }
 
   force(node: number, dof: number, f: number): void {
@@ -308,16 +322,16 @@ export class Frame {
     if (e >= 0) this.F[e + dof] += f;
   }
 
-  /** Vertical point load P (positive up) at fraction s along a level beam. */
-  pointOnBeam(e: Beam, s: number, P: number): void {
-    const L = e.L, a = s * L, b = L - a;
-    const f1 = P * b * b * (3 * a + b) / (L * L * L), f2 = P * a * a * (a + 3 * b) / (L * L * L);
-    const m1 = P * a * b * b / (L * L), m2 = -P * a * a * b / (L * L);
-    this.force(e.a, 1, f1); this.force(e.b, 1, f2);
-    this.force(e.a, 5, m1); this.force(e.b, 5, m2);
-    e.fef[1] += f1; e.fef[7] += f2; e.fef[5] += m1; e.fef[11] += m2;
-    // free sagging moment at mid span: down load (P<0) sags (+)
-    e.m0 += -P * Math.min(a, b) / 2;
+  /** A point load in global directions at fraction s along a beam at any slope. */
+  pointOnBeam(e: Beam, s: number, X: number, Y: number, Z: number): void {
+    const { L, R, fef } = e, a = s * L, b = L - a, L2 = L * L, L3 = L2 * L;
+    const p = [R[0] * X + R[1] * Y + R[2] * Z, R[3] * X + R[4] * Y + R[5] * Z, R[6] * X + R[7] * Y + R[8] * Z];
+    const n1 = b * b * (3 * a + b) / L3, n2 = a * a * (a + 3 * b) / L3, m1 = a * b * b / L2, m2 = a * a * b / L2;
+    const q = [p[0] * b / L, p[1] * n1, p[2] * n1, 0, -p[2] * m1, p[1] * m1, p[0] * a / L, p[1] * n2, p[2] * n2, 0, p[2] * m2, -p[1] * m2];
+    for (let t = 0; t < 4; t++) for (let j = 0; j < 3; j++) this.force(t < 2 ? e.a : e.b, (t % 2) * 3 + j, R[j] * q[t * 3] + R[3 + j] * q[t * 3 + 1] + R[6 + j] * q[t * 3 + 2]);
+    for (let i = 0; i < 12; i++) fef[i] += q[i];
+    e.m0 -= p[1] * Math.min(a, b) / 2;
+    e.m0y -= p[2] * Math.min(a, b) / 2;
   }
 
   /** Loads that come from stretching: thermal strain and moving supports. */
@@ -386,6 +400,7 @@ export class Frame {
           if (e.active && N < -0.05) { e.active = false; slackChanged = true; }
           else if (!e.active && N > 0.05) { e.active = true; slackChanged = true; }
           e.N = Math.max(0, N);
+          if (Math.abs(e.N - e.taut) > 3 + 0.3 * e.taut) slackChanged = true;
         } else e.N = N;
       } else {
         for (let i = 0; i < 6; i++) e.f[i] = e.k[i] * (e.ground[i] - this.u[this.eq[e.a] + i]) + e.rest[i] * e.wound;
@@ -397,7 +412,7 @@ export class Frame {
 
   /** Static solution for the current loads. Loose parts get a soft floor so the matrix stays solvable. */
   solveStatic(): void {
-    for (let it = 0; it < 6; it++) {
+    for (let it = 0; it < 14; it++) {
       this.assemble();
       this.factor(1, 0, 1e-3);
       this.u.set(this.F);

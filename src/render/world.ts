@@ -6,6 +6,7 @@ import { BACK_Z, buildBank } from './world/cliffs.ts';
 import { buildCrane } from './world/crane.ts';
 import { DUSK, lookFor } from './world/look.ts';
 import { buildCrowd } from './world/people.ts';
+import { buildFlags, buildShip, buildStack } from './world/site.ts';
 import { buildTown } from './world/town.ts';
 import { clamp01, clayMaterial, hash, lerp, makeShared, tint } from './world/util.ts';
 import { buildMist, buildRiver, foamSpots } from './world/water.ts';
@@ -16,13 +17,14 @@ import { buildWeather } from './world/weather.ts';
  * fog, because distance haze has to follow the time of day; dispose() takes the fog away again.
  */
 export const createWorld: CreateWorld = (level, quality) => {
-  const low = quality === 'low', look = lookFor(level), half = (level.bays * level.bay) / 2, seed = hash(level.id || 'potters');
+  const low = quality === 'low', look = lookFor(level), half = level.span / 2, [yL, yR] = level.banks, seed = hash(level.id || 'potters');
   const u = makeShared();
   u.uBend.value = look.bend;
-  const root = new THREE.Group(), rightBank = new THREE.Group();
+  const root = new THREE.Group(), leftBank = new THREE.Group(), rightBank = new THREE.Group();
   root.name = 'world';
   rightBank.name = 'rightBank';
-  root.add(rightBank);
+  root.add(leftBank, rightBank);
+  leftBank.position.y = yL; rightBank.position.y = yR;
   const clay = clayMaterial(u);
 
   // ---- land
@@ -34,11 +36,15 @@ export const createWorld: CreateWorld = (level, quality) => {
     m.castShadow = m.receiveShadow = true;
     to.add(m);
   };
-  land(left.geometry, root);
+  land(left.geometry, leftBank);
   land(right.geometry, rightBank);
 
   const midX = (right.edgeAt(BACK_Z + 2) - left.edgeAt(BACK_Z + 2)) / 2;
   root.add(new THREE.Mesh(buildFar(look, low, midX, seed ^ 3), clay));
+
+  for (const g of [buildStack(level, look), buildFlags(level)]) if (g) land(g, root);
+  const ship = buildShip(level);
+  if (ship) { land(ship.userData.geometry as THREE.BufferGeometry, ship); root.add(ship); }
 
   // ---- water or mist
   const iceU: THREE.IUniform<number> = { value: 0 };
@@ -59,7 +65,7 @@ export const createWorld: CreateWorld = (level, quality) => {
 
   // ---- town, people, crane
   const townL = buildTown(half, -1, look, left, u, low, seed ^ 11, clay), townR = buildTown(half, 1, look, right, u, low, seed ^ 12, clay);
-  root.add(townL.object, buildCrowd(half, -1, look, u, low, seed ^ 21));
+  leftBank.add(townL.object, buildCrowd(half, -1, look, u, low, seed ^ 21));
   rightBank.add(townR.object, buildCrowd(half, 1, look, u, low, seed ^ 22));
   const spinners = [...townL.spinners, ...townR.spinners];
   const crane = buildCrane(new THREE.Vector3(half + (look.id === 'ledge' ? 3.9 : 5.6), 0.1, -8), half, clay);
@@ -83,7 +89,7 @@ export const createWorld: CreateWorld = (level, quality) => {
   const fill = new THREE.HemisphereLight(look.fill, look.ground, look.fillPower);
   root.add(sun, sun.target, fill);
   const lamps: THREE.PointLight[] = [];
-  if (!low) for (const [t, to] of [[townL, root], [townR, rightBank]] as const) for (const at of t.doors) {
+  if (!low) for (const [t, to] of [[townL, leftBank], [townR, rightBank]] as const) for (const at of t.doors) {
     const p = new THREE.PointLight('#ffa040', 0, 22, 1.6);
     p.position.copy(at);
     to.add(p); lamps.push(p);
@@ -117,7 +123,8 @@ export const createWorld: CreateWorld = (level, quality) => {
     u.uFlow.value += dt * (1 - ice * 0.97) * (1 + 1.6 * u.uFlood.value);
     u.uGust.value += dt * (0.6 + wind);
     wet.position.y = WATER_Y + rise;
-    rightBank.position.fromArray(s.cliff);
+    rightBank.position.set(s.cliff[0], yR + s.cliff[1], s.cliff[2]);
+    if (ship) { ship.position.set(1.2 + Math.sin(time * 0.13) * 1.6, wet.position.y, -13); ship.rotation.set(Math.sin(time * 0.9) * 0.02, 0.25 + Math.sin(time * 0.2) * 0.06, Math.sin(time * 0.7) * 0.03); }
 
     const cold = frost * (1 - dusk) * 0.6;
     sky.colours.uTop.value.lerpColors(day.top, DUSK.skyTop, dusk);

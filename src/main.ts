@@ -1,16 +1,19 @@
-import type { BuildView, FestivalView, Mode, ResultView, Screen, TestView, UIActions, UIState } from './contracts.ts';
+import type { BuildView, FestivalView, Lens, Mode, ResultView, Screen, TestView, Tool, UIActions, UIState } from './contracts.ts';
 import { createAudio } from './audio/audio.ts';
 import * as C from './game/campaign.ts';
 import { fresh, load, store } from './game/save.ts';
 import { Theatre } from './render/theatre.ts';
-import { allSlots, canThicken, clay, countKind, has, restingUse, slotProblem, swayOf, type Sway } from './sim/bridge.ts';
+import { draw, erase, mirrored, moveJoint, notReady, printOf, setThick, type Edit } from './sim/board.ts';
+import { clay, countKind, pieceMass, restingStress, swayOf, type Stress, type Sway } from './sim/bridge.ts';
 import { dailyLevel, LEVELS, levelById } from './sim/levels.ts';
+import { parse } from './sim/notation.ts';
 import * as P from './sim/params.ts';
-import { build, dailySolutions, solutionsFor } from './sim/solutions.ts';
+import { anchorAt } from './sim/site.ts';
 import { Trial, type PoleInput } from './sim/trial.ts';
-import { PIECES, slotKind, TESTS, type Design, type Level, type PieceKind, type SlotId, type TestKind, type TrialKind } from './sim/types.ts';
+import { idOf, lengthOf, make, PIECES, ptKey, same, TESTS, type Design, type Level, type Piece, type PieceId, type PieceKind, type Pt, type TestKind, type TrialKind } from './sim/types.ts';
+import { num } from './ui/dom.ts';
 import { createUI } from './ui/ui.ts';
-import { TEST_NAME } from './ui/words.ts';
+import { brokeWord, howWord, LOAD, pieceName, spec, TEST_NAME } from './ui/words.ts';
 
 const save = load();
 const audio = createAudio();
@@ -25,56 +28,43 @@ stage.shake = save.settings.shake;
 // ---------------------------------------------------------------- state
 let screen: Screen = 'title', before: Screen = 'title', mode: Mode = 'solo';
 let level: Level = LEVELS[0];
-let run: C.Run | null = null;
-let runs: C.Run[] = [];              // bad customer keeps one per player
-let who: 0 | 1 = 0;
-let bank: 0 | 1 = 0;                 // two banks: whose side is being built tonight
-let selected: PieceKind | null = 'slab', tool: BuildView['tool'] = 'place';
+let job: C.Job | null = null;
+let who: 0 | 1 = 0;                  // bad customer: whose turn it is
+let bank: 0 | 1 = 0;                 // two banks: whose side is being drawn
+let selected: PieceKind = 'slab', tool: Tool = 'draw', mirror = false;
 let undo: Design[] = [], redo: Design[] = [];
-let hover: SlotId | null = null;
-let trial: Trial | null = null, sway: Sway | null = null, lost: C.Run['lost'] = [];
-let fast = false, paused = false, usedPoleEver = false, failAt = 0, banked = false;
+/** where the line being drawn, or the joint being moved, started */
+let from: Pt | null = null;
+let point: Pt | null = null, piece: PieceId | null = null;
+let lens: Lens = 'rest', rest: Map<PieceId, Stress> | null = null, sway: Sway | null = null, blocked: string | null = null, wearing: Map<PieceId, Stress> | null = null;
+/** the worst moment of every test this session, by bridge and test */
+const measured = new Map<string, Map<PieceId, Stress>>();
+let trial: Trial | null = null, fast = false, paused = false, failAt = 0, banked = false;
 let result: ResultView | null = null, festival: FestivalView | null = null;
 let handover: UIState['handover'] = null, afterHandover: () => void = () => {};
-let order: UIState['order'] = null, orders: TestKind[][] = [];
-let customer: UIState['customer'] = null; const scores: { passed: number; festival: boolean; clay: number }[] = [];
+let order: UIState['order'] = null;
+let customer: UIState['customer'] = null; const scores: { passed: number; of: number; festival: boolean; clay: number }[] = [];
 let toast: string | null = null, toastUntil = 0;
-let resting: Map<SlotId, number> | null = null;
-let ghostKey = '';
-const pointer = { x: innerWidth / 2, y: innerHeight / 2, down: false, dragging: false, painted: false, moved: 0, inside: true, used: false };
+const pointer = { x: innerWidth / 2, y: innerHeight / 2, down: false, dragging: null as 'turn' | 'pan' | null, moved: 0, inside: true, used: false };
 const keys = new Set<string>();
 
-const TEST_PHRASE: Record<TrialKind, string> = { weight: 'the cheese cart', band: 'the marching band', wind: 'a gale', flood: 'a flood', frost: 'a hard frost', quake: 'a small quake', festival: 'the Lantern Festival' };
-const HINT: Record<TrialKind, string> = {
-  weight: 'A heavy cart stops halfway across. It bends whatever it stands on.',
-  band: 'Their steps land together. Keep the bridge’s sway away from the beat.',
-  wind: 'It pushes from the side and twists the deck.',
-  flood: 'High water brings logs. They hit whatever stands in the river.',
-  frost: 'Everything shrinks. A bridge with no slack pulls itself apart.',
-  quake: 'The far cliff shifts. Stiff bridges snap, loose ones follow it.',
-  festival: 'Everyone crosses at once, with the wind up and the river high. One minute.',
-};
-const WHY: Record<PieceKind, string> = {
-  slab: 'The deck. Fine over short gaps, cracks from below when it bends.',
-  arch: 'Loves being squeezed. Useless until the arch is closed.',
-  post: 'Holds weight straight down. Stands on the arch or in the river.',
-  cable: 'Only pulls. Hangs the deck from a mast.',
-  brace: 'Stops sway and twist. Too many make the bridge stiff.',
-  spring: 'Lets an end move in frost and rumbles, but bounces with the band.',
-};
-
 const say = (t: string, s = 2.6) => { toast = t; toastUntil = performance.now() + s * 1000; };
-const persist = () => { if (run && mode === 'solo') { save.run = run; save.runs[level.id] = run; } store(save); };
-const nameOf = (s: SlotId | null) => C.pieceName(level, s);
+const deny = (t: string) => { audio.play('deny'); say(t); };
+const persist = () => { if (job && mode === 'solo') { save.last = level.id; save.jobs[level.id] = job; } store(save); };
+const design = (): Design => (job ? C.designOf(job) : { pieces: [] });
+const pieceOf = (id: PieceId | null) => (id ? design().pieces.find((p) => idOf(p) === id) : undefined);
+const nameOf = (id: PieceId | 'ledge') => pieceName(level, id, id === 'ledge' ? undefined : pieceOf(id));
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const pan = (x: number) => Math.max(-0.8, Math.min(0.8, x / (level.span / 2) * 0.8));
 
 // ---------------------------------------------------------------- screens
 function go(s: Screen): void {
   if ((s === 'settings' || s === 'howto') && screen !== 'settings' && screen !== 'howto') before = screen;
   screen = s;
-  if (s === 'title' || s === 'map') { if (run) persist(); if (!attract) startAttract(); }
+  if (s === 'title' || s === 'map') { if (job) persist(); if (!attract) startAttract(); }
   if (s === 'build') stage.shot = 'build';
   if (s === 'test') stage.shot = 'test';
+  stage.drafting = s === 'build';
   scoreMood();
 }
 function scoreMood(): void {
@@ -84,100 +74,113 @@ function scoreMood(): void {
 
 // The title shows a real bridge under a real band, so the first thing a player sees is the game itself.
 let attract = false;
+const SHOWPIECE = parse(LEVELS[0], 'arch -8,-4 -5,-2 -2,-1 2,-1 5,-2 8,-4; slab -8,0 -5,0 -2,0 2,0 5,0 8,0; post -5,0 -5,-2/-2,0 -2,-1 ~');
 function startAttract(): void {
-  attract = true; trial = null; run = null;
+  attract = true; trial = null; job = null;
   stage.festivalNight = false; stage.setLevel(LEVELS[0]); stage.setBoats(1); stage.shot = 'title';
-  stage.view.setGhosts([], stage.design); stage.view.showFrame(false, stage.design); ghostKey = '';
-  const d = build(LEVELS[0], { braces: [0] });
-  stage.setDesign(d); trial = new Trial(LEVELS[0], d, 'band', { unbreakable: true }); stage.begin(trial);
+  stage.setDesign(SHOWPIECE); trial = new Trial(LEVELS[0], SHOWPIECE, 'band', { unbreakable: true }); stage.begin(trial);
 }
 
-function startRun(l: Level, r: C.Run): void {
-  attract = false; level = l; run = r; mode = r.mode; trial = null;
-  stage.endTrial(); stage.setLevel(l); stage.setBoats(mode === 'banks' ? 2 : 1); usedPoleEver = false;
-  openNight();
+function startJob(l: Level, j: C.Job): void {
+  attract = false; level = l; job = j; mode = j.mode; bank = 0; mirror = false; lens = 'rest'; selected = 'slab';
+  stage.endTrial(); stage.setLevel(l); stage.setBoats(mode === 'banks' ? 2 : 1);
+  openDesk();
 }
-function openNight(): void {
-  if (!run) return;
-  trial = null; undo = []; redo = []; hover = null; bank = 0; ghostKey = ''; tool = 'place';
-  stage.endTrial(); stage.festivalNight = false; stage.duskHold = run.day > 1 && C.tomorrow(level, run) === 'festival' ? 0.3 : 0; stage.orbit = { yaw: 0, pitch: 0, zoom: 1 };
-  stage.setDesign(run.design); selected = suggest(); refresh(false); persist(); go('build');
+const resetView = () => { stage.orbit = { yaw: 0, pitch: 0, zoom: 1, x: 0, y: 0 }; };
+function openDesk(): void {
+  if (!job) return;
+  trial = null; undo = []; redo = []; from = point = null; piece = null; tool = 'draw';
+  stage.endTrial(); stage.festivalNight = false; resetView();
+  refresh(false); persist(); go('build');
   audio.play('day'); audio.bandTune(null);
 }
-/** The piece a builder most likely wants next. */
-function suggest(): PieceKind | null {
-  if (!run) return null; const d = run.design;
-  const arch = countKind(d, 'arch');
-  if (level.hasFrame && arch < level.bays && (arch > 0 || !run.passed.length)) return 'arch';
-  if (level.hasFrame && arch && countKind(d, 'post') < level.bays - 1) return 'post';
-  if (countKind(d, 'slab') < level.bays) return 'slab';
-  // the first bridge is finished here: more pieces would only confuse
-  if (run.day === 1 && level.id === 'potters') return null;
-  return level.hasFrame ? 'brace' : 'cable';
-}
-/** The wooden frame stays up while the arch is open, and all through the first day. */
-const frameUp = () => !!run && level.hasFrame && (run.day === 1 || countKind(run.design, 'arch') < level.bays);
+
+// ---------------------------------------------------------------- the drawing board
 function refresh(pop: boolean): void {
-  if (!run) return; const d = run.design;
+  if (!job) return; const d = design();
   stage.setDesign(d, pop);
-  stage.view.showFrame(frameUp(), d);
-  // with the arch open the wooden frame carries it, so there is no strain to show yet
-  const standing = C.notReady(level, d) === null && !C.warning(level, d);
-  resting = standing ? restingUse(level, d) : null;
-  stage.view.setRestingStrain(resting);
-  sway = standing ? swayOf(level, d) : null;
-  ghostKey = '';
+  blocked = notReady(level, d);
+  // only a finished bridge carries itself, so there is nothing to measure before that
+  rest = blocked ? null : restingStress(level, d);
+  sway = blocked ? null : swayOf(level, d);
+  wear();
+}
+const lenses = (): Lens[] => { const p = printOf(design()); return ['rest', ...[...level.tests, 'festival' as const].filter((k) => measured.has(`${p}|${k}`))]; };
+/** Paint the chosen strains on the bridge. */
+function wear(): void {
+  if (!lenses().includes(lens)) lens = 'rest';
+  wearing = lens === 'rest' ? rest : measured.get(`${printOf(design())}|${lens}`) ?? null;
+  stage.view.setStrain(wearing && new Map([...wearing].map(([id, s]) => [id, s.use])));
 }
 function edit(next: Design): void {
-  if (!run) return;
-  undo.push(run.design); if (undo.length > 100) undo.shift(); redo = [];
-  run.design = next; run.lost = run.lost.filter((p) => !has(next, p.slot)); refresh(true); persist();
+  if (!job) return;
+  undo.push(design()); if (undo.length > 200) undo.shift(); redo = [];
+  C.setDesign(job, next); refresh(true); persist();
 }
-const mine = (s: SlotId) => mode !== 'banks' || C.bankOf(level, s) === null || C.bankOf(level, s) === bank;
+/** Take over a change if the board allows it, or say why not. */
+function apply(e: Edit, sound: 'place' | 'remove', x: number): boolean {
+  if (!e.design) { deny(e.why); return false; }
+  edit(e.design); audio.play(sound, pan(x)); return true;
+}
+const canMirror = () => mode !== 'banks' && level.banks[0] === level.banks[1] && !level.stack;
+const mirroring = () => mirror && canMirror();
+const twin = (id: PieceId): PieceId | null => { const p = pieceOf(id); if (!p) return null; const q = idOf(make(p.kind, mirrored(p.a), mirrored(p.b))); return q !== id && pieceOf(q) ? q : null; };
+const both = (id: PieceId): PieceId[] => { const t = mirroring() ? twin(id) : null; return t ? [id, t] : [id]; };
 
-function freeSlots(kind: PieceKind): SlotId[] {
-  if (!run) return []; const d = run.design;
-  return allSlots(level).filter((s) => slotKind(s) === kind && !has(d, s) && mine(s) && slotProblem(level, d, s) === null);
+/** What drawing from a to b would do. */
+function drawn(a: Pt, b: Pt): Edit {
+  if (mode === 'banks' && !(C.ownPoint(bank, a) && C.ownPoint(bank, b))) return { design: null, why: 'That is the other designer’s side' };
+  const one = draw(level, design(), selected, a, b);
+  if (!one.design || !mirroring()) return one;
+  const p = mirrored(a), q = mirrored(b);
+  if ((same(p, a) && same(q, b)) || (same(p, b) && same(q, a))) return one;
+  const two = draw(level, one.design, selected, p, q);
+  return two.why === 'Already built' ? one : two;
 }
-function putAt(slot: SlotId): boolean {
-  if (!run) return false;
-  const why = C.placeProblem(level, run.design, slot);
-  if (why) { audio.play('deny'); say(why); return false; }
-  edit(C.place(run.design, slot)); audio.play('place', pan(slot));
-  // while the button is down the piece stays the same, so a long sweep cannot spill into the next kind
-  if (!pointer.down) moveOn();
-  return true;
+function moved(a: Pt, b: Pt): Edit {
+  const at = design().pieces.filter((p) => same(p.a, a) || same(p.b, a));
+  if (mode === 'banks' && (!C.ownPoint(bank, b) || at.some((p) => !C.ownPiece(bank, p)))) return { design: null, why: 'That is the other designer’s side' };
+  const one = moveJoint(level, design(), a, b), p = mirrored(a);
+  if (!one.design || !mirroring() || same(a, p) || !one.design.pieces.some((q) => same(q.a, p) || same(q.b, p))) return one;
+  return moveJoint(level, one.design, p, mirrored(b));
 }
-function moveOn(): void { if (tool === 'place' && selected && !freeSlots(selected).some((s) => C.placeProblem(level, run!.design, s) === null)) { selected = suggest(); ghostKey = ''; } }
-function takeAt(slot: SlotId): void {
-  if (!run || !mine(slot)) return;
-  edit(C.remove(level, run.design, slot)); audio.play('remove', pan(slot));
+const mayTouch = (id: PieceId) => mode !== 'banks' || C.ownPiece(bank, pieceOf(id)!);
+function takeAway(id: PieceId): void {
+  if (!mayTouch(id)) { deny('That is the other designer’s side'); return; }
+  const p = pieceOf(id)!; edit(erase(design(), both(id))); audio.play('remove', pan(p.a[0])); piece = null;
 }
-function leftBankOpen(): string | null {
-  if (!run) return null; let n = 0;
-  for (let i = 0; i < level.bays; i++) if (C.bankOf(level, `slab:${i}`) === 0 && !has(run.design, `slab:${i}`)) n++;
-  return n ? `${n === 1 ? 'One gap' : `${n} gaps`} in the left deck` : null;
+let thickTo = true;
+function thicken(id: PieceId, loud: boolean): void {
+  const p = pieceOf(id); if (!p || !!p.thick === thickTo) return;
+  if (!mayTouch(id)) { if (loud) deny('That is the other designer’s side'); return; }
+  let d = design(), why: string | null = null;
+  for (const q of both(id)) { const e = setThick(level, d, q, thickTo); if (e.design) d = e.design; else why = e.why; }
+  if (why) { if (loud) deny(why); return; }
+  edit(d); audio.play('place', pan(p.a[0]));
 }
-/** Each player can undo only their own work. */
-function takeBank(b: 0 | 1): void { bank = b; undo = []; redo = []; hover = null; tool = 'place'; selected = 'slab'; ghostKey = ''; moveOn(); go('build'); }
-function pan(slot: SlotId): number { const i = Number(slot.split(':')[1]); return Number.isFinite(i) ? Math.max(-0.8, Math.min(0.8, (i / level.bays) * 1.6 - 0.8)) : 0; }
+const jointHere = (p: Pt | null) => !!p && design().pieces.some((q) => same(q.a, p) || same(q.b, p));
+function finishLine(): void {
+  const a = from, b = point; from = null;
+  if (!a || !b) return;
+  if (tool === 'move') { if (!same(a, b)) apply(moved(a, b), 'place', b[0]); return; }
+  apply(drawn(a, b), 'place', (a[0] + b[0]) / 2);
+}
 
 // ---------------------------------------------------------------- testing
+const runsLeft = () => (job && mode === 'customer' ? C.CUSTOMER_RUNS - job.runs : null);
 function beginTest(kind: TrialKind): void {
-  if (!run) return;
-  const why = C.notReady(level, run.design); if (why) { audio.play('deny'); say(why); return; }
-  const seed = run.day * 31 + run.tried;
-  trial = new Trial(level, run.design, kind, { day: run.day, seed }, mode === 'banks' ? 2 : 1);
-  lost = []; paused = false; fast = false; failAt = 0; banked = false; usedPoleEver = false; pointer.used = false; pointer.down = false;
-  sway = swayOf(level, run.design);
-  stage.view.setGhosts([], run.design); stage.crane(null, null); stage.festivalNight = kind === 'festival'; stage.orbit = { yaw: 0, pitch: 0, zoom: 1 };
+  if (!job) return;
+  if (blocked) { deny(blocked); return; }
+  trial = new Trial(level, design(), kind, { seed: 31 }, mode === 'banks' ? 2 : 1);
+  paused = false; fast = false; failAt = 0; banked = false; pointer.used = false; pointer.down = false; from = null;
+  stage.crane(null, null); stage.festivalNight = kind === 'festival'; resetView();
   stage.begin(trial); go('test'); audio.play('frameDrop');
 }
 const STATUS: Record<TrialKind, (t: Trial) => string> = {
-  weight: (t) => `${level.cart} tonnes, ${t.progress < 0.1 ? 'setting off' : t.progress < 0.42 ? 'on its way' : t.progress < 0.58 ? 'halfway across' : t.progress < 0.9 ? 'nearly there' : 'across'}`,
+  weight: (t) => `${num(level.cart)} tonnes, ${t.progress < 0.1 ? 'setting off' : t.progress < 0.42 ? 'on its way' : t.progress < 0.58 ? 'halfway across' : t.progress < 0.9 ? 'nearly there' : 'across'}`,
   band: (t) => (t.shouted ? 'Out of step' : t.progress < 0.15 ? 'Tuning up' : 'In step, and getting louder'),
   wind: (t) => (t.progress < 0.3 ? 'Picking up' : t.progress < 0.8 ? 'Blowing hard from the side' : 'Easing off'),
-  flood: (t) => (t.progress < 0.15 ? 'The water is rising' : t.progress < 0.85 ? 'Logs coming down' : 'Going down'),
+  flood: (t) => (t.progress < 0.15 ? 'The water is rising' : t.progress < 0.85 ? (level.hasRiver ? 'Logs coming down' : 'Rocks coming down') : 'Going down'),
   frost: (t) => (t.progress < 0.6 ? 'Getting colder' : t.progress < 0.88 ? 'As cold as it gets' : 'Thawing'),
   quake: (t) => (t.progress < 0.1 ? 'Something is stirring' : t.progress < 0.8 ? 'The far cliff is shifting' : 'Settling'),
   festival: () => 'Everyone crosses at once',
@@ -197,10 +200,10 @@ function events(t: Trial): void {
   for (const e of t.drain()) {
     if (attract) { if (e.type === 'beat' && Math.random() < 0.5) stage.note(); continue; }
     switch (e.type) {
-      case 'break': { const p = stage.breakPiece(e.slot, true); audio.play(e.first ? 'snap' : 'crack', Math.max(-0.8, Math.min(0.8, p.x / 14))); remember(e.slot); break; }
-      case 'fall': stage.breakPiece(e.slot, false); remember(e.slot); break;
-      case 'log': if (e.hit) { audio.play('log', e.x / 14); stage.kick(0.12); } break;
-      case 'beat': { const on = t.band.filter((b) => Math.abs(b.x) < level.bays * level.bay / 2).length; if (on) { audio.footfall(e.strong, 0.25 + 0.6 * on / t.band.length); if (Math.random() < 0.6) stage.note(); } break; }
+      case 'break': { const p = stage.breakPiece(e.id, true); audio.play(e.first ? 'snap' : 'crack', pan(p.x)); break; }
+      case 'fall': stage.breakPiece(e.id, false); break;
+      case 'log': if (e.hit) { audio.play('log', pan(e.x)); stage.kick(0.12); } break;
+      case 'beat': { const on = t.band.filter((b) => Math.abs(b.x) < level.span / 2).length; if (on) { audio.footfall(e.strong, 0.25 + 0.6 * on / t.band.length); if (Math.random() < 0.6) stage.note(); } break; }
       case 'shout': audio.play('shout'); stage.shoutUntil = stage.time + 1.6; break;
       case 'ledge': audio.play('collapse', 0.7); stage.kick(0.7); break;
       case 'fail': audio.play('collapse'); if (t.kind === 'weight' || t.kind === 'festival') audio.play('bleat', 0.2); audio.bandTune(null); stage.scatter(); failAt = t.t; break;
@@ -208,226 +211,221 @@ function events(t: Trial): void {
     }
   }
 }
-const remember = (slot: SlotId) => { const p = run?.design.pieces.find((q) => q.slot === slot); if (p) lost.push({ ...p }); };
+const topOf = (m: Map<PieceId, Stress> | null, n: number) => [...(m ?? [])].sort((a, b) => b[1].use - a[1].use).slice(0, n).filter(([, s]) => s.use > 0.02).map(([id, s]) => ({ name: nameOf(id), how: howWord(s), use: s.use }));
 
 function finish(t: Trial): void {
-  if (!run || banked) return; banked = true; const r = run;
-  const first = t.firstBreak, x = C.explain(level, t.kind, r.design, first), day = r.day;
-  if (t.kind === 'festival') { finishFestival(t, x.why); return; }
-  const kind = t.kind as TestKind, same = r.advice !== null && t.failed, sols = mode === 'daily' ? dailySolutions(level) : solutionsFor(level.id);
-  // a second failure in a row earns the full answer
-  const answer = same ? sols.find((s) => s.test === kind)?.why : undefined, open = level.hasFrame && countKind(r.design, 'arch') < level.bays;
-  C.finishTest(level, r, !t.failed, lost, t.failed ? (open ? x.fix : answer ?? x.fix) : lost.length ? 'It stood, but some pieces broke. Put them back before tomorrow.' : null);
+  if (!job || banked) return; banked = true;
+  const peaks = new Map(t.model.pieces.map((p) => [p.id, { ...p.peak }])), f = t.first;
+  measured.set(`${printOf(design())}|${t.kind}`, peaks); lens = t.kind;
+  C.record(job, t.kind, !t.failed, t.usedPole);
+  if (t.kind === 'festival') { finishFestival(t); return; }
+  const kind = t.kind as TestKind, table = topOf(peaks, 5);
+  if (level.ledge && t.peakId === 'ledge') table.unshift({ name: nameOf('ledge'), how: `${Math.round(t.peak * level.ledge)} of ${level.ledge} kN`, use: t.peak });
   result = {
-    day, days: level.days, kind, name: TEST_NAME[kind], passed: !t.failed, first: first ? nameOf(first) : null, why: first ? x.why : null, fix: t.failed ? r.advice : null,
-    peak: t.peakSlot ? { name: nameOf(t.peakSlot), use: Math.min(1, t.peak) } : null, brokenCount: lost.length, usedPole: t.usedPole,
-    next: cap(TEST_PHRASE[C.tomorrow(level, r)]), daysLeft: level.days - day,
+    kind, name: TEST_NAME[kind], gorge: level.name, passed: !t.failed,
+    first: f ? { name: nameOf(f.id), how: brokeWord(f.id, f.how, f.force), at: f.at === 0 ? 'Under its own weight, before the test began' : `${num(f.at)} s in${Number.isFinite(t.cartX) && t.kind === 'weight' ? `, cart ${pieceAt(t.cartX)}` : ''}` } : null,
+    table: table.slice(0, 5), usedPole: t.usedPole, left: level.tests.filter((k) => C.stateOf(job!, k) !== 'passed').map((k) => TEST_NAME[k]), canOpen: C.passedAll(level, job), runsLeft: runsLeft(),
   };
   persist(); go('result');
 }
-/** Once the bridge has failed the day is lost, even if the player leaves before the last piece has fallen. */
+const pieceAt = (x: number) => { const m = x + level.span / 2; return m < 0 ? 'not yet on the bridge' : m > level.span ? 'already over' : `at ${num(m)} m`; };
+/** Once the bridge has failed the test is lost, even if the player leaves before the last piece has fallen. */
 function settle(): boolean {
-  const t = trial; if (screen !== 'test' || !t || !run || !t.failed || banked) return false;
+  const t = trial; if (screen !== 'test' || !t || !job || !t.failed || banked) return false;
   for (let i = 0; i < 6000 && t.phase !== 'done'; i++) t.step([]);
-  for (const e of t.drain()) if (e.type === 'break' || e.type === 'fall') { stage.breakPiece(e.slot, false); remember(e.slot); }
+  for (const e of t.drain()) if (e.type === 'break' || e.type === 'fall') stage.breakPiece(e.id, false);
   paused = false; audio.strain(0, 0); audio.bandTune(null); finish(t); return true;
 }
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
-function finishFestival(t: Trial, why: string): void {
-  const r = run!, stood = !t.failed, stamps = C.stampsFor(level, r.design, stood, t.usedPole), c = clay(r.design), i = LEVELS.findIndex((l) => l.id === level.id);
+const NONE = { stood: false, light: false, handsOff: false };
+function finishFestival(t: Trial): void {
+  const j = job!, stood = !t.failed, stamps = C.stampsFor(level, j, stood, t.usedPole), c = clay(design());
   let best: number | null = null, share: string | null = null;
   if (mode === 'daily') {
-    const key = r.daily ?? today();
+    const key = j.daily ?? today();
     if (stood) save.daily[key] = Math.min(save.daily[key] ?? Infinity, c);
     best = save.daily[key] ?? null;
-    share = `Bridge Architect, ${key}\n${stood ? `${c.toFixed(1)} t bridge stood` : `Bridge fell after ${Math.floor(t.clock)} s`}${stamps.light ? ', light' : ''}${stamps.handsOff ? ', hands off' : ''}`;
+    share = `Bridge Architect, ${key}\n${stood ? `${c.toFixed(1)} t bridge stood after ${j.runs} tests` : `Bridge fell after ${Math.floor(t.clock)} s`}${stamps.light ? ', light' : ''}${stamps.handsOff ? ', hands off' : ''}`;
   } else if (mode !== 'customer') {
-    const old = save.stamps[level.id] ?? { stood: false, light: false, handsOff: false };
+    const old = save.stamps[level.id] ?? NONE;
     save.stamps[level.id] = { stood: old.stood || stamps.stood, light: old.light || stamps.light, handsOff: old.handsOff || stamps.handsOff };
-    if (stood) { save.lightest[level.id] = Math.min(save.lightest[level.id] ?? Infinity, c); save.open = Math.max(save.open, Math.min(LEVELS.length, i + 2)); }
+    if (stood) save.lightest[level.id] = Math.min(save.lightest[level.id] ?? Infinity, c);
     best = save.lightest[level.id] ?? null;
-  } else scores[who] = { passed: r.passed.length, festival: stood, clay: c };
+  } else scores[who] = { passed: C.passes(level, j).length, of: level.tests.length, festival: stood, clay: c };
+  const f = t.first;
   festival = {
-    gorge: level.name, stood, stamps, clay: c, light: level.light, seconds: t.clock, first: t.firstBreak ? nameOf(t.firstBreak) : null, why: t.firstBreak ? why : null,
-    unpassed: r.queue.map((k) => TEST_NAME[k]), lastGorge: i === LEVELS.length - 1, mode, best, share,
+    gorge: level.name, stood, stamps, clay: c, light: level.light, seconds: t.clock, first: f ? nameOf(f.id) : null, how: f ? brokeWord(f.id, f.how, f.force) : null, runs: j.runs,
+    allDone: LEVELS.every((l) => save.stamps[l.id]?.stood), mode, best, share,
   };
-  if (!stood && mode !== 'customer') {
-    // the festival waits: the same last night again, without the broken pieces
-    r.advice = C.explain(level, 'festival', r.design, t.firstBreak).fix; r.day = level.days; r.lost = lost; r.tried++;
-    r.design = { ...r.design, pieces: r.design.pieces.filter((p) => !lost.some((q) => q.slot === p.slot)) };
-  }
-  if (mode === 'solo') { if (stood) { delete save.runs[level.id]; save.run = null; run = null; } else persist(); }
-  store(save); go('festivalResult');
+  persist(); go('festivalResult');
 }
 
 // ---------------------------------------------------------------- two players
 function pass(to: 0 | 1, title: string, text: string, button: string, then: () => void): void { handover = { title, text, button, player: to }; afterHandover = then; go('handover'); }
+const NEED = 3;
+let orders: TestKind[][] = [], confirmOrder: () => void = () => {}, matchOn = 'potters';
 function startCustomer(l: Level): void {
-  attract = false; mode = 'customer'; level = { ...l, days: 8 }; orders = [[], []]; runs = []; scores.length = 0; customer = null; who = 0;
-  trial = null; stage.endTrial(); stage.setLevel(l); stage.setDesign({ shape: 'low', pieces: [] }); stage.setBoats(1); stage.shot = 'build';
-  const pick = (picker: 0 | 1) => pass(picker, 'You are the bad customer', `Choose the order of the tests that player ${picker ? 'one' : 'two'} has to face.`, 'Choose the order', () => { order = { gorge: l.name, picker, order: [...l.order] }; go('order'); });
+  attract = false; mode = 'customer'; matchOn = l.id; level = l; orders = [[], []]; scores.length = 0; customer = null; who = 0; job = null;
+  trial = null; stage.endTrial(); stage.festivalNight = false; stage.setLevel(l); stage.setDesign({ pieces: [] }); stage.setBoats(1); stage.shot = 'build';
+  const pick = (picker: 0 | 1) => pass(picker, 'You are the customer', `Pick the ${NEED} tests that player ${picker ? 'one' : 'two'} has to pass. Be as awkward as you like.`, 'Pick the tests', () => { order = { gorge: l.name, picker, chosen: [], need: NEED }; go('order'); });
   confirmOrder = () => {
-    if (!order) return; orders[order.picker ? 0 : 1] = order.order;
-    if (order.picker === 1) pick(0); else { runs = [0, 1].map((p) => C.newRun(level, 'customer', orders[p])); customerTurn(0); }
+    if (!order || order.chosen.length !== NEED) return;
+    orders[order.picker ? 0 : 1] = order.chosen;
+    if (order.picker === 1) pick(0); else customerTurn(0);
   };
   pick(1);
 }
-let confirmOrder: () => void = () => {};
 function customerTurn(p: 0 | 1): void {
-  who = p; const r = runs[p];
-  pass(p, `Player ${p ? 'two' : 'one'}, your bridge`, `${r.day === 1 ? 'Day 1' : `Night ${r.day}`} of ${level.days}. Tomorrow: ${TEST_PHRASE[C.tomorrow(level, r)]}.`, 'Start building', () => startRun(level, r));
+  who = p; const l = { ...levelById(matchOn)!, tests: orders[p] };
+  pass(p, `Player ${p ? 'two' : 'one'}, your drawing board`, `Your customer wants ${orders[p].map((k) => TEST_NAME[k].toLowerCase()).join(', ')}. You get ${C.CUSTOMER_RUNS} test runs, then you hand over what you have.`, 'Start designing', () => startJob(l, C.newJob(l, 'customer')));
 }
 function customerNext(): void {
-  const other = (who ? 0 : 1) as 0 | 1;
-  if (scores[0] && scores[1]) {
-    const pts = scores.map((s) => (s.festival ? 100 : 0) + s.passed * 10 - s.clay / 100), w = pts[0] === pts[1] ? null : pts[0] > pts[1] ? 'Player one' : 'Player two';
-    customer = { title: w ? `${w} built the better bridge` : 'A dead heat', lines: scores.map((s, i) => ({ name: i ? 'Player two' : 'Player one', ...s })) };
-    run = null; go('customerResult'); return;
-  }
-  customerTurn(scores[other] ? who : other);
+  if (who === 0) { customerTurn(1); return; }
+  const pts = scores.map((s) => (s.festival ? 100 : 0) + s.passed * 10 - s.clay / 100), w = pts[0] === pts[1] ? null : pts[0] > pts[1] ? 'Player one' : 'Player two';
+  customer = { title: w ? `${w} built the better bridge` : 'A dead heat', lines: scores.map((s, i) => ({ name: i ? 'Player two' : 'Player one', ...s })) };
+  job = null; go('customerResult');
 }
+/** The left bank is done when its half of the road reaches the middle. */
+function leftBankOpen(): string | null {
+  let at: Pt = [-level.span / 2, level.banks[0]]; const slabs = design().pieces.filter((p) => p.kind === 'slab');
+  while (at[0] < 0) { const n = slabs.find((p) => same(p.a, at)); if (!n) return 'Your road does not reach the middle'; at = n.b; }
+  return null;
+}
+function takeBank(b: 0 | 1): void { bank = b; undo = []; redo = []; from = null; tool = 'draw'; go('build'); }
 
 // ---------------------------------------------------------------- what the interface asks for
 const act: UIActions = {
   go(s) { go(s); },
   startGorge(id, m) {
-    const l = levelById(id);
+    const l = levelById(id); if (!l) return;
     if (m === 'customer') { startCustomer(l); return; }
-    // carry on with the saved bridge when it belongs to this gorge
-    const old = m === 'solo' ? save.runs[id] : undefined;
-    if (old && (old.design.pieces.length || old.day > 1 || old.passed.length)) { startRun(l, old); say('Your bridge is where you left it'); return; }
-    startRun(l, C.newRun(l, m));
+    // carry on with the drawings already on the desk
+    startJob(l, (m === 'solo' && save.jobs[id]) || C.newJob(l, m));
   },
-  startDaily() { const key = today(), l = dailyLevel(key), r = C.newRun(l, 'daily'); r.daily = key; startRun(l, r); },
-  resume() { if (save.run) startRun(levelById(save.run.levelId), save.run); },
+  startDaily() { const key = today(), l = dailyLevel(key), j = C.newJob(l, 'daily'); j.daily = key; startJob(l, j); },
+  resume() { const l = save.last && levelById(save.last), j = l && save.jobs[l.id]; if (l && j) startJob(l, j); },
   setSettings(s) {
     const redraw = s.quality !== undefined && s.quality !== save.settings.quality;
     Object.assign(save.settings, s); store(save); audio.setVolumes(save.settings); stage.shake = save.settings.shake;
-    if (redraw && s.quality) { stage.setQuality(s.quality); if (attract) startAttract(); else if (run) { stage.setBoats(mode === 'banks' ? 2 : 1); if (trial) stage.begin(trial); else { stage.setDesign(run.design); refresh(false); } } }
+    if (redraw && s.quality) { stage.setQuality(s.quality); if (attract) startAttract(); else if (job) { stage.setBoats(mode === 'banks' ? 2 : 1); if (trial) stage.begin(trial); else refresh(false); } }
   },
-  select(k) { selected = k; tool = 'place'; ghostKey = ''; },
-  tool(t) { tool = t; ghostKey = ''; },
-  setShape(s) {
-    if (!run || run.design.shape === s) return; edit({ ...run.design, shape: s }); stage.view.showFrame(false, run.design); refresh(true);
-    say(s === 'tall' ? 'A tall arch pushes less on the cliffs, but its feet sit low.' : 'A low arch keeps its feet dry, but pushes harder on the cliffs.', 3.5);
+  select(k) { selected = k; tool = 'draw'; from = null; },
+  tool(t) { tool = t; from = null; },
+  toggleMirror() { if (canMirror()) mirror = !mirror; else deny('The two sides are not the same here'); },
+  sheet(n) { if (!job || job.sheet === n) return; job.sheet = n; undo = []; redo = []; from = null; refresh(false); persist(); audio.play('day'); },
+  lens(l) { lens = l; wear(); },
+  undo() { if (job && undo.length) { redo.push(design()); C.setDesign(job, undo.pop()!); refresh(true); persist(); audio.play('remove'); } },
+  redo() { if (job && redo.length) { undo.push(design()); C.setDesign(job, redo.pop()!); refresh(true); persist(); audio.play('place'); } },
+  clearAll() { if (job) { edit({ pieces: mode === 'banks' ? design().pieces.filter((p) => !C.ownPiece(bank, p)) : [] }); audio.play('remove'); } },
+  test(kind) { if (runsLeft() === 0) { deny('No test runs left'); return; } beginTest(kind); },
+  openBridge() { if (job && C.passedAll(level, job)) beginTest('festival'); else deny('It has not passed every test yet'); },
+  submit() {
+    if (!job || mode !== 'customer') return;
+    if (!blocked) { beginTest('festival'); return; }
+    scores[who] = { passed: 0, of: level.tests.length, festival: false, clay: clay(design()) }; customerNext();
   },
-  undo() { if (run && undo.length) { redo.push(run.design); run.design = undo.pop()!; refresh(true); persist(); audio.play('remove'); } },
-  redo() { if (run && redo.length) { undo.push(run.design); run.design = redo.pop()!; refresh(true); persist(); audio.play('place'); } },
-  putBack() {
-    if (!run) return; let d = run.design, n = 0;
-    for (const p of [...run.lost].sort((a, b) => PIECES.indexOf(slotKind(a.slot)) - PIECES.indexOf(slotKind(b.slot)))) if (C.placeProblem(level, d, p.slot, clay({ ...d, pieces: [p] }) - clay({ ...d, pieces: [{ slot: p.slot }] })) === null) { d = C.place(d, p.slot, p.thick); n++; }
-    if (n) { edit(d); audio.play('place'); } else audio.play('deny');
-    if (run.lost.length) say(n ? 'Some of them do not fit any more' : 'There is no room or clay for them now');
+  handOver() {
+    const why = leftBankOpen(); if (why) { deny(why); return; }
+    pass(1, 'Player two, the right bank', 'Half a bridge is waiting for you. Draw your side and meet it in the middle.', 'Start drawing', () => takeBank(1));
   },
-  clearAll() { if (run) { edit({ ...run.design, pieces: mode === 'banks' ? run.design.pieces.filter((p) => !mine(p.slot)) : [] }); audio.play('remove'); selected = suggest(); } },
-  startTest() {
-    if (!run) return;
-    if (mode === 'banks' && bank === 0) {
-      const why = leftBankOpen(); if (why) { audio.play('deny'); say(why); return; }
-      pass(1, 'Player two, the right bank', 'Build your side and meet in the middle. The middle piece belongs to you both.', 'Start building', () => takeBank(1)); return;
-    }
-    beginTest(C.tomorrow(level, run));
-  },
-  handBack() { if (run && mode === 'banks' && bank === 1) pass(0, 'Player one, the left bank', 'Player two needs a change on your side.', 'Carry on building', () => takeBank(0)); },
-  startFestival() { if (run) { run.day = level.days; beginTest('festival'); } },
+  handBack() { if (job && mode === 'banks' && bank === 1) pass(0, 'Player one, the left bank', 'Player two needs a change on your side.', 'Carry on drawing', () => takeBank(0)); },
   shout() { trial?.shout(); },
   toggleFast() { fast = !fast; },
   togglePause() { paused = !paused; if (paused) audio.strain(0, 0); },
   next() {
     if (screen === 'handover') { const f = afterHandover; handover = null; f(); return; }
-    if (screen === 'result') { if (mode === 'customer') customerNext(); else openNight(); return; }
-    if (screen === 'festivalResult') {
-      if (mode === 'customer') { customerNext(); return; }
-      go(mode === 'daily' ? 'title' : 'map'); return;
-    }
+    if (screen === 'result') { openDeskAgain(); return; }
+    if (screen === 'festivalResult') { if (mode === 'customer') customerNext(); else go(mode === 'daily' ? 'title' : 'map'); return; }
     go('map');
   },
-  retryGorge() {
-    if (mode === 'customer') { startCustomer(levelById(level.id)); return; }
-    const r = C.newRun(level, mode); if (run?.daily) r.daily = run.daily; startRun(level, r);
-  },
-  retryNight() {
-    openNight();
+  again() {
+    if (screen === 'customerResult') { startCustomer(levelById(matchOn)!); return; }
+    if (screen === 'festivalResult') { openDeskAgain(); return; }
+    if (result) act.test(result.kind);
   },
   quitToMap() {
     if (settle()) return;
     paused = false; audio.strain(0, 0); audio.bandTune(null); persist(); go('map');
   },
-  setOrder(o) { if (order) order.order = o; },
+  toggleOrder(k) { if (order) order = { ...order, chosen: order.chosen.includes(k) ? order.chosen.filter((x) => x !== k) : order.chosen.length < order.need ? [...order.chosen, k] : order.chosen }; },
   confirmOrder() { confirmOrder(); },
-  resetProgress() { const s = save.settings; Object.assign(save, fresh(), { settings: s }); run = null; paused = false; trial = null; store(save); say('Progress cleared'); go('title'); },
+  resetProgress() { const s = save.settings; Object.assign(save, fresh(), { settings: s }); job = null; paused = false; trial = null; store(save); say('Progress cleared'); go('title'); },
   quitApp() { window.close(); },
   async copy(t) {
     try { await navigator.clipboard.writeText(t); return true; } catch { say('Could not copy'); return false; }
   },
 };
+/** Back to the board with the same drawing, its history and the strains just measured. */
+function openDeskAgain(): void { const u = undo, r = redo, b = bank, l = lens; openDesk(); undo = u; redo = r; bank = b; lens = l; wear(); }
 const ui = createUI(document.getElementById('ui')!, act, (n) => audio.play(n));
 
 // ---------------------------------------------------------------- views
-function tutorial(): string | null {
-  if (!run || level.id !== 'potters' || run.day > 1 || mode !== 'solo') return null; const d = run.design;
-  if (countKind(d, 'arch') < level.bays) return selected === 'arch' ? 'Hold and drag across the glowing spaces to lay the arch' : 'Pick Arch block, then lay it over the frame';
-  if (countKind(d, 'post') < level.bays - 1) return selected === 'post' ? 'Stand a post on every joint to carry the deck' : 'Now pick Post';
-  if (countKind(d, 'slab') < level.bays) return selected === 'slab' ? 'Lay slabs from cliff to cliff' : 'Now pick Slab for the deck';
-  return 'Ready. Take the frame away and stand underneath';
-}
-function swayVerdict(s: Sway): string { return s.closeness > 0.6 ? 'Too close to the beat' : s.closeness > 0.25 ? 'Near the beat' : 'Clear of the beat'; }
 function buildView(): BuildView {
-  const r = run!, d = r.design, k = C.tomorrow(level, r), half = mode === 'banks' && bank === 0;
-  let ready = C.notReady(level, d);
-  if (half) ready = leftBankOpen();
-  const tip = hover && pointer.inside ? tipFor(hover) : null, showSway = sway && (k === 'band' || k === 'festival' || run!.passed.includes('band') || selected === 'brace' || selected === 'spring');
+  const j = job!, d = design(), half = mode === 'banks' && bank === 0;
   return {
-    gorge: level.name, day: r.day, days: level.days, title: r.day === 1 ? 'Build' : 'Rebuild', tomorrow: k, tomorrowName: TEST_PHRASE[k], tomorrowHint: r.day === 1 && k !== 'festival' && mode !== 'daily' ? `${HINT[k]} ${level.brief}` : HINT[k],
-    passed: r.passed, waiting: r.queue, clay: clay(d), clayMax: level.clay, light: level.light,
-    tray: PIECES.filter((p) => level.stock[p] > 0).map((kind) => ({ kind, left: C.left(level, d, kind), total: level.stock[kind], why: WHY[kind] })),
-    selected: tool === 'place' ? selected : null, tool, hasFrame: level.hasFrame, shape: d.shape,
-    sway: showSway && sway ? { ...sway, verdict: swayVerdict(sway) } : null,
-    notReady: ready, advice: r.advice, missing: r.lost.length, canUndo: undo.length > 0, canRedo: redo.length > 0,
-    tutorial: tutorial() ?? (ready === null ? C.warning(level, d) : null), tip, player: mode === 'banks' ? bank : mode === 'customer' ? who : null, 
-    goLabel: half ? 'Pass to the right bank' : k === 'festival' ? (r.day < level.days ? 'Bring the festival forward' : 'Open the festival') : frameUp() ? 'Take the frame away' : 'Open the bridge',
-    canHandBack: mode === 'banks' && bank === 1,
+    gorge: level.name, brief: level.brief,
+    tests: level.tests.map((kind) => ({ kind, load: LOAD[kind](level), state: C.stateOf(j, kind) })),
+    clay: clay(d), clayMax: level.clay, light: level.light,
+    tray: PIECES.filter((k) => level.stock[k] !== 0).map((kind) => ({ kind, left: level.stock[kind] === undefined ? null : level.stock[kind]! - countKind(d, kind), spec: spec(kind) })),
+    selected, tool, mirror: mirroring(), canMirror: canMirror(), sheet: j.sheet, sheets: j.sheets.map((s) => s.pieces.length > 0),
+    lens, lenses: lenses(), worst: topOf(wearing, 2), sway: sway ? sway.hz : null,
+    notReady: half ? leftBankOpen() : blocked, canOpen: !blocked && C.passedAll(level, j), runs: j.runs, runsLeft: runsLeft(),
+    canUndo: undo.length > 0, canRedo: redo.length > 0,
+    drawing: from !== null,
+    hint: !d.pieces.length && !from ? 'Drag from joint to joint to draw. Right click takes a piece away.' : null,
+    tip: tip(), player: mode === 'banks' ? bank : mode === 'customer' ? who : null, handOver: half ? 'Pass to the right bank' : null, canHandBack: mode === 'banks' && bank === 1, canSubmit: mode === 'customer',
   };
 }
-function tipFor(slot: SlotId): BuildView['tip'] {
-  if (!run) return null; const p = stage.project(stage.view.anchor(slot, run.design, tipAt));
-  if (tool === 'place') { const why = C.placeProblem(level, run.design, slot); return why ? { text: why, x: p.x, y: p.y, bad: true } : null; }
-  const u = resting?.get(slot), piece = run.design.pieces.find((q) => q.slot === slot);
-  const t = tool === 'remove' ? 'Take away' : piece?.thick ? 'Make it thin again' : 'Make it thicker, half as heavy again';
-  if (tool === 'thick' && !/^(slab|arch|post|pier)/.test(slot)) return { text: 'This one only comes in one size', x: p.x, y: p.y, bad: true };
-  return { text: `${nameOf(slot)}. ${t}${u !== undefined && u > 0.02 ? `. At rest ${Math.round(u * 100)}% used` : ''}`, x: p.x, y: p.y, bad: false };
+let tipKey = '', tipEdit: Edit | null = null;
+/** What the line being pulled would do, worked out once for each place it points to. */
+function preview(): Edit | null {
+  if (!from || !point || same(from, point)) return null;
+  const k = `${tool}|${selected}|${ptKey(from)}|${ptKey(point)}|${mirroring()}|${undo.length}|${job!.sheet}`;
+  if (k !== tipKey) { tipKey = k; tipEdit = tool === 'move' ? moved(from, point) : drawn(from, point); }
+  return tipEdit;
 }
-const tipAt = stage.camera.position.clone();
+function tip(): BuildView['tip'] {
+  if (!pointer.inside) return null;
+  if (from && point) {
+    const e = preview(); if (!e) return null; const at = stage.atPoint(point);
+    if (!e.design) return { text: e.why, ...at, bad: true };
+    const more = clay(e.design) - clay(design()), run = Math.hypot(point[0] - from[0], point[1] - from[1]);
+    return { text: `${tool === 'move' ? '' : `${num(run)} m, `}${more >= 0 ? '+' : '−'}${Math.abs(more).toFixed(1)} t`, ...at, bad: false };
+  }
+  const p = pieceOf(piece); if (!p) return null;
+  const s = wearing?.get(piece!), at = { x: pointer.x, y: pointer.y };
+  return { text: `${nameOf(piece!)}${p.kind === 'spring' ? '' : `. ${num(lengthOf(p))} m`}, ${pieceMass(p).toFixed(1)} t${s ? `. ${Math.round(s.use * 100)}% used, ${howWord(s)}` : ''}`, ...at, bad: false };
+}
 let smoothWorst = 0;
 function testView(): TestView {
-  const t = trial!, r = run!; let w: { name: string; use: number } | null = null, best = 0;
-  for (const p of t.model.pieces) if (!p.gone && p.crackle > best) { best = p.crackle; w = { name: nameOf(p.slot), use: p.crackle }; }
-  if (t.ledgeUse > best) w = { name: nameOf('ledge'), use: Math.min(1, t.ledgeUse) };
-  const x = t.failed ? C.explain(level, t.kind, r.design, t.firstBreak) : null, hz = sway?.hz ?? 0;
-  const holding = t.poles.flatMap((p, k) => { const at = p.slot ? stage.heldPoint(k) : null; return at ? [{ text: 'You are holding this ' + (p.slot!.startsWith('arch') ? 'block' : 'slab'), ...at }] : []; });
-  const first = level.id === 'potters' && r.day <= 2 && mode === 'solo' && !t.usedPole && t.phase !== 'done';
+  const t = trial!; let w: { name: string; use: number } | null = null, best = 0;
+  for (const p of t.model.pieces) if (!p.gone && p.crackle > best) { best = p.crackle; w = { name: nameOf(p.id), use: p.crackle }; }
+  const f = t.first;
+  const holding = t.poles.flatMap((p, k) => { const at = p.id ? stage.heldPoint(k) : null; return at ? [{ text: `Holding ${Math.round(p.force)} kN`, ...at }] : []; });
+  const fresh = !save.stamps.potters && mode === 'solo' && job!.runs === 0 && !t.usedPole && t.phase !== 'done';
   return {
-    day: r.day, days: level.days, kind: t.kind, name: t.kind === 'festival' ? 'Lantern Festival' : cap(TEST_PHRASE[t.kind]), status: t.failed ? (t.kind === 'weight' ? 'You lose today and the cheese' : t.kind === 'festival' ? 'The festival has to wait' : 'You lose today') : STATUS[t.kind](t),
-    clay: clay(r.design), clayMax: level.clay, progress: t.progress, holdFor: t.kind === 'festival' ? t.duration - t.clock : null,
-    band: t.kind === 'band' ? { band: 0.62, sway: Math.max(0.06, Math.min(1, 0.62 * hz / level.bandHz)), verdict: t.shouted ? 'Step broken' : sway ? swayVerdict(sway) : '' } : null,
+    kind: t.kind, name: TEST_NAME[t.kind], gorge: level.name, status: t.failed ? 'The bridge is down' : STATUS[t.kind](t),
+    progress: t.progress, holdFor: t.kind === 'festival' ? t.duration - t.clock : null,
+    band: t.band.length && sway ? { band: level.bandHz, sway: sway.hz } : null,
+    ledge: level.ledge ? { now: t.ledgeUse * level.ledge, max: level.ledge } : null,
     canShout: t.band.length > 0 && !t.shouted && t.phase === 'load', holding, worst: w, fast, paused, poles: mode === 'banks' ? 2 : 1,
-    tutorial: first ? (t.phase === 'settle' ? 'You are in the boat. It follows your mouse' : 'Hold the mouse button to push your pole up under the brightest crackle. Keep holding and move to follow it') : null,
-    failed: x ? { first: nameOf(t.firstBreak), why: x.why } : null,
+    hint: fresh ? 'You are in the boat. Hold the mouse button to prop the bridge with your pole.' : null,
+    failed: t.failed && f ? { first: nameOf(f.id), how: brokeWord(f.id, f.how, f.force) } : null,
   };
 }
 function view(): UIState {
-  const s = save, solo = s.run;
+  const s = save, last = s.last && s.jobs[s.last] ? levelById(s.last) : undefined;
   return {
     screen, mode, settings: s.settings,
-    gorges: LEVELS.map((l, i) => ({ id: l.id, name: l.name, rule: l.rule, unlocked: i < s.open, stamps: s.stamps[l.id] ?? { stood: false, light: false, handsOff: false }, lightest: s.lightest[l.id] ?? null })),
-    hasSave: !!solo, saveLabel: solo ? `${levelById(solo.levelId)?.name ?? ''}, day ${solo.day}` : null,
+    gorges: LEVELS.map((l) => ({ id: l.id, name: l.name, rule: l.rule, span: l.span, tests: l.tests, stamps: s.stamps[l.id] ?? NONE, lightest: s.lightest[l.id] ?? null })),
+    hasSave: !!last, saveLabel: last?.name ?? null,
     dailyLabel: dailyText(), dailyBest: s.daily[today()] ?? null,
-    build: screen === 'build' && run ? buildView() : null, test: screen === 'test' && trial && run ? testView() : null,
+    build: screen === 'build' && job ? buildView() : null, test: screen === 'test' && trial && job ? testView() : null,
     result, festival, handover, order, customer, toast: toast ?? (s.settings.captions && performance.now() < captionUntil ? caption : null),
   };
 }
 let dailyCache = ['', ''];
-function dailyText(): string { const k = today(); if (dailyCache[0] !== k) { const l = dailyLevel(k); dailyCache = [k, `Today: ${l.bays} bays, ${l.order.map((o) => TEST_NAME[o].toLowerCase()).join(' and ')}`]; } return dailyCache[1]; }
+function dailyText(): string { const k = today(); if (dailyCache[0] !== k) { const l = dailyLevel(k); dailyCache = [k, `${l.span} m. ${l.rule} ${cap(l.tests.map((o) => TEST_NAME[o].toLowerCase()).join(' and '))}.`]; } return dailyCache[1]; }
 
 // ---------------------------------------------------------------- input
 const canvas = stage.renderer.domElement;
@@ -436,43 +434,46 @@ addEventListener('keydown', () => audio.unlock(), { capture: true });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointerdown', (e) => {
   pointer.x = e.clientX; pointer.y = e.clientY; pointer.moved = 0; canvas.setPointerCapture(e.pointerId);
-  if (screen === 'test' && !paused) { if (e.button === 0) { pointer.down = true; pointer.used = true; } else pointer.dragging = true; return; }
-  if (screen !== 'build' || !run) return;
+  if (screen === 'test' && !paused) { if (e.button === 0) { pointer.down = true; pointer.used = true; } else pointer.dragging = 'turn'; return; }
+  if (screen !== 'build' || !job) return;
   track();
-  if (e.button === 2) { const s = stage.pickPiece(e.clientX, e.clientY); if (s) takeAt(s); else pointer.dragging = true; return; }
-  if (e.button === 0 && hover) {
-    if (tool === 'place') { pointer.down = true; putAt(hover); }
-    else if (tool === 'remove') { pointer.down = true; takeAt(hover); }
-    else { pointer.down = true; thickTo = !isThick(hover); if (!thicken(hover)) { audio.play('deny'); say(canThicken(hover) ? 'Not enough clay for that' : 'This one only comes in one size'); } }
-    return;
-  }
-  pointer.dragging = true;
+  if (e.button === 2) { if (from) from = null; else if (piece) takeAway(piece); else pointer.dragging = 'turn'; return; }
+  if (e.button === 1) { pointer.dragging = 'pan'; e.preventDefault(); return; }
+  if (tool === 'erase') { if (piece) { pointer.down = true; takeAway(piece); } else pointer.dragging = 'pan'; return; }
+  if (tool === 'thick') { if (piece) { pointer.down = true; thickTo = !pieceOf(piece)!.thick; thicken(piece, true); } else pointer.dragging = 'pan'; return; }
+  if (tool === 'move') { if (jointHere(point)) { from = point; pointer.down = true; } else pointer.dragging = 'pan'; return; }
+  if (!point) { pointer.dragging = 'pan'; return; }
+  if (selected === 'spring') { apply(drawn(point, point), 'place', point[0]); return; }
+  // a second click ends a line that was started with a click
+  if (from) { finishLine(); return; }
+  from = point; pointer.down = true;
 });
 canvas.addEventListener('pointermove', (e) => {
-  const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y; pointer.x = e.clientX; pointer.y = e.clientY; pointer.inside = true;
-  if (pointer.dragging && (screen === 'build' || (screen === 'test' && !(e.buttons & 1)))) { const o = stage.orbit; o.yaw = Math.max(-0.7, Math.min(0.7, o.yaw - dx * 0.004)); o.pitch = Math.max(-0.2, Math.min(0.6, o.pitch + dy * 0.003)); return; }
+  const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y; pointer.x = e.clientX; pointer.y = e.clientY; pointer.inside = true; pointer.moved += Math.abs(dx) + Math.abs(dy);
+  const o = stage.orbit;
+  if (pointer.dragging === 'turn' && (screen === 'build' || (screen === 'test' && !(e.buttons & 1)))) { o.yaw = Math.max(-0.7, Math.min(0.7, o.yaw - dx * 0.004)); o.pitch = Math.max(-0.2, Math.min(0.6, o.pitch + dy * 0.003)); return; }
+  if (pointer.dragging === 'pan') { const k = 0.034 * o.zoom * 720 / innerHeight; slide(-dx * k, dy * k); return; }
   // a second mouse button sends no pointerdown of its own
   if (screen === 'test') { pointer.used = true; if (!paused) pointer.down = (e.buttons & 1) === 1; }
-  if (screen === 'build' && run) { track(); if (pointer.down && hover) { if (tool === 'place' && C.placeProblem(level, run.design, hover) === null) putAt(hover); else if (tool === 'remove') takeAt(hover); else if (tool === 'thick') thicken(hover); } }
+  if (screen === 'build' && job) { track(); if (pointer.down && piece) { if (tool === 'erase') takeAway(piece); else if (tool === 'thick') thicken(piece, false); } }
 });
-let thickTo = true;
-const isThick = (s: SlotId) => !!run?.design.pieces.find((p) => p.slot === s)?.thick;
-/** One sweep makes everything it touches thick, or everything thin. */
-function thicken(s: SlotId): boolean {
-  if (!run || isThick(s) === thickTo) return false;
-  const d = C.toggleThick(level, run.design, s); if (!d) return false;
-  edit(d); audio.play('place', pan(s)); return true;
-}
-const lift = () => { const was = pointer.down; pointer.down = false; pointer.dragging = false; if (was && screen === 'build' && run) moveOn(); };
-canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift);
-canvas.addEventListener('pointerleave', () => { pointer.inside = false; if (screen === 'build' && !pointer.down) hover = null; });
-canvas.addEventListener('wheel', (e) => { if (screen === 'build' || screen === 'test') stage.orbit.zoom = Math.max(0.55, Math.min(1.3, stage.orbit.zoom * Math.exp(e.deltaY * 0.0008))); }, { passive: true });
-addEventListener('blur', () => { keys.clear(); lift(); if (screen === 'test' && trial?.phase === 'load' && !trial.failed) { paused = true; audio.strain(0, 0); } });
+function slide(x: number, y: number): void { const o = stage.orbit; o.x = Math.max(-level.span / 2, Math.min(level.span / 2, o.x + x)); o.y = Math.max(-6, Math.min(10, o.y + y)); }
+const lift = () => {
+  const was = pointer.down; pointer.down = false; pointer.dragging = null;
+  if (!was || screen !== 'build' || !from) return;
+  // letting go where you pressed leaves the line hanging, to be ended with a second click
+  if (point && !same(from, point)) finishLine(); else if (tool === 'move') from = null;
+};
+canvas.addEventListener('pointerup', lift);
+canvas.addEventListener('pointercancel', () => { from = null; lift(); });
+canvas.addEventListener('pointerleave', () => { pointer.inside = false; if (screen === 'build' && !pointer.down) piece = null; });
+canvas.addEventListener('wheel', (e) => { if (screen === 'build' || screen === 'test') stage.orbit.zoom = Math.max(0.4, Math.min(1.4, stage.orbit.zoom * Math.exp(e.deltaY * 0.0008))); }, { passive: true });
+addEventListener('blur', () => { keys.clear(); from = null; lift(); if (screen === 'test' && trial?.phase === 'load' && !trial.failed) { paused = true; audio.strain(0, 0); } });
 function track(): void {
-  if (!run) return; const old = hover;
-  hover = tool === 'place' ? (selected ? stage.pickGhost(pointer.x, pointer.y, freeSlots(selected)) : null) : stage.pickPiece(pointer.x, pointer.y);
-  if (hover && !mine(hover)) hover = null;
-  if (hover !== old) ghostKey = '';
+  if (!job) return;
+  point = tool === 'draw' || tool === 'move' ? stage.pickPoint(pointer.x, pointer.y) : null;
+  if (tool === 'draw' && selected === 'spring' && point && !anchorAt(level, point)) point = null;
+  piece = from ? null : stage.pickPiece(pointer.x, pointer.y);
 }
 addEventListener('keydown', (e) => {
   if (e.repeat) { keys.add(e.code); return; }
@@ -485,13 +486,19 @@ addEventListener('keydown', (e) => {
     else if (e.code === 'KeyF') act.toggleFast();
     if (['Space', 'ArrowLeft', 'ArrowRight', 'Enter'].includes(e.code)) e.preventDefault();
   } else if (screen === 'build') {
-    const n = Number(e.key), tray = PIECES.filter((p) => level.stock[p] > 0);
-    if (n >= 1 && n <= tray.length && !e.ctrlKey) { act.select(tray[n - 1]); audio.play('click'); }
-    else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { if (e.shiftKey) act.redo(); else act.undo(); }
-    else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') act.redo();
-    else if (e.code === 'KeyX') act.tool(tool === 'remove' ? 'place' : 'remove');
-    else if (e.code === 'KeyR') stage.orbit = { yaw: 0, pitch: 0, zoom: 1 };
-    else if (e.code === 'KeyT') act.tool(tool === 'thick' ? 'place' : 'thick');
+    const n = Number(e.key), tray = PIECES.filter((p) => level.stock[p] !== 0), ctrl = e.ctrlKey || e.metaKey;
+    if (ctrl && e.code === 'KeyZ') { if (e.shiftKey) act.redo(); else act.undo(); }
+    else if (ctrl && e.code === 'KeyY') act.redo();
+    else if (ctrl) return;
+    else if (n >= 1 && n <= tray.length) { act.select(tray[n - 1]); audio.play('click'); }
+    else if (e.code === 'KeyD') act.tool('draw');
+    else if (e.code === 'KeyX') act.tool(tool === 'erase' ? 'draw' : 'erase');
+    else if (e.code === 'KeyV') act.tool(tool === 'move' ? 'draw' : 'move');
+    else if (e.code === 'KeyT') act.tool(tool === 'thick' ? 'draw' : 'thick');
+    else if (e.code === 'KeyM') act.toggleMirror();
+    else if (e.code === 'KeyL') { const all = lenses(); act.lens(all[(all.indexOf(lens) + 1) % all.length]); }
+    else if (e.code === 'KeyR') resetView();
+    else if (e.code.startsWith('Arrow')) { const s = 1.5; slide(e.code === 'ArrowLeft' ? -s : e.code === 'ArrowRight' ? s : 0, e.code === 'ArrowUp' ? s : e.code === 'ArrowDown' ? -s : 0); }
   }
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
@@ -503,13 +510,10 @@ addEventListener('pagehide', () => { settle(); });
 let last = performance.now(), debt = 0;
 function tick(dt: number): void {
   if (toast && performance.now() > toastUntil) toast = null;
-  if (screen === 'build' && run) {
-    const key = `${tool}|${selected}|${hover}|${bank}`;
-    if (key !== ghostKey) {
-      ghostKey = key; const free = tool === 'place' && selected ? freeSlots(selected) : [];
-      stage.view.setGhosts(free, run.design); stage.view.hover(hover, !!hover && tool === 'place' && C.placeProblem(level, run.design, hover) !== null);
-      stage.crane(tool === 'place' ? hover ?? free[0] ?? null : null, selected);
-    }
+  if (screen === 'build' && job) {
+    const e = preview(), start = from ?? (tool === 'move' && !jointHere(point) ? null : point);
+    stage.board.show(from, start && point, tool === 'move' ? null : selected, !e || !!e.design);
+    stage.crane(tool === 'draw' ? point : null, selected);
   }
   const t = trial, live = t && (attract || screen === 'test') && !paused;
   if (t && live) {
@@ -538,14 +542,14 @@ startAttract(); stage.onSplash = (x, s) => { if (s > 0.3) audio.play('splash', M
 scoreMood();
 
 // A handle for automated playtests: drive the real game without waiting for real time.
-interface Probe { act: UIActions; tick(dt: number): void; stop(): void; state(): UIState; place(slots: SlotId[], shape?: Design['shape']): void; thicken(slot: SlotId): void; poles(p: PoleInput[]): void; stage: Theatre; trial(): Trial | null; levels: typeof LEVELS; solutions: typeof solutionsFor; tests: typeof TESTS }
+interface Probe { act: UIActions; tick(dt: number): void; stop(): void; state(): UIState; load(text: string): void; at(p: Pt): { x: number; y: number }; poles(p: PoleInput[]): void; stage: Theatre; trial(): Trial | null; levels: typeof LEVELS; tests: typeof TESTS }
 declare global { interface Window { game?: Probe } }
 if (new URLSearchParams(location.search).has('probe')) {
   window.game = {
-    act, tick, state: view, stage, trial: () => trial, levels: LEVELS, solutions: solutionsFor, tests: TESTS,
+    act, tick, state: view, stage, trial: () => trial, levels: LEVELS, tests: TESTS,
     stop: () => stage.renderer.setAnimationLoop(null),
-    place: (slots, shape) => { if (run) { let d: Design = { shape: shape ?? run.design.shape, pieces: run.design.pieces }; for (const s of slots) if (C.placeProblem(level, d, s) === null) d = C.place(d, s); edit(d); } },
-    thicken: (slot) => { thickTo = true; thicken(slot); },
+    load: (text) => edit(parse(level, text)),
+    at: (p) => stage.atPoint(p),
     poles: (p) => { trial?.step(p); },
   };
 }

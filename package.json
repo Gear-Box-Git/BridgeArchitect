@@ -1,8 +1,8 @@
 {
   "name": "bridge-architect",
   "productName": "Bridge Architect",
-  "version": "1.0.0",
-  "description": "Build one porcelain bridge, then stand underneath while the town tests it.",
+  "version": "2.0.0",
+  "description": "Design porcelain bridges for ten awkward gaps, then stand underneath while the town tests them.",
   "author": "Gear-Box-Git",
   "license": "MIT",
   "private": true,
