@@ -44,6 +44,8 @@ node scripts/flows.cjs   # after npm run build: plays every gap and mode in a br
 npm run dist:win   # the .exe and .zip, into release/
 ```
 
+To release a new version, raise `version` in `package.json` and merge to main. GitHub Actions tests it, builds it and publishes it on the Releases page.
+
 ## How it works
 
 - `src/sim` is a small 3D frame solver: every slab, block, post, cable and brace is a real structural member with its own strength. It knows nothing about drawing, so the tests can prove every gap.

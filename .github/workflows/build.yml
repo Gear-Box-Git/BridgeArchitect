@@ -17,6 +17,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
   windows:
+    needs: test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
@@ -52,11 +53,20 @@ jobs:
             release/*-windows.zip
           compression-level: 0
           retention-days: 14
+      # a version tag, or a push to main with a version that has no release yet
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         shell: bash
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          # the release may already exist when it was started from the Releases page
-          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Bridge Architect $GITHUB_REF_NAME" --notes "Download the .exe and double-click it, or unzip the .zip and run Bridge Architect.exe. The program is not signed, so Windows may ask you to confirm."
-          gh release upload "$GITHUB_REF_NAME" release/*-windows.exe release/*-windows.zip --clobber
+          files=(release/*-windows.exe release/*-windows.zip)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; else tag="v$(node -p "require('./package.json').version")"; fi
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if ! grep -qxF "$tag" <<< "$tags"; then
+            gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "Bridge Architect $tag" --notes "Download the .exe and double-click it, or unzip the .zip and run Bridge Architect.exe. The program is not signed, so Windows may ask you to confirm."
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            # the release was started from the Releases page and still needs its files
+            gh release upload "$tag" "${files[@]}" --clobber
+          else
+            echo "$tag is already released, so its files stay as they are"
+          fi
