@@ -43,6 +43,15 @@ jobs:
         with:
           name: smoke-pictures
           path: release/smoke-*.png
+      # every checked build can be downloaded from its run page, not only the released ones
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-build
+          path: |
+            release/*-windows.exe
+            release/*-windows.zip
+          compression-level: 0
+          retention-days: 14
       - name: Publish the release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
